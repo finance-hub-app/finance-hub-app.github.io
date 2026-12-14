@@ -1,0 +1,434 @@
+import { CONFIG } from './config.js';
+import { Store, Google, sync, queueAll, readBackup, restore, parseAmount, isoDate, shiftMonth, planId, by, uid } from './store.js';
+import { HELP } from './help.js';
+
+const $ = s => document.querySelector(s), LS = localStorage;
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const fmt = n => (Math.round(n) || 0).toLocaleString('en-US'), rs = n => 'Rs ' + fmt(n);
+const round2 = n => Math.round(n * 100) / 100;
+const thisMonth = () => isoDate(new Date()).slice(0, 7);
+const mName = (m, o = { month: 'long', year: 'numeric' }) => new Date(m + '-01T00:00').toLocaleDateString('en-GB', o);
+const dName = d => new Date(d + 'T00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const PAGES = { home: 'Home', income: 'Income', budget: 'Budget', expenses: 'Expenses', year: 'Year' };
+
+let store = new Store(LS.getItem('hisaab:active'));
+let month = thisMonth(), page = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'home', filter = '';
+let status = '', statusErr = '', busy = false, again = false, timer, toastT;
+
+/* ---------- sign-in: full-page redirect, so no popup can be blocked ---------- */
+const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const here = location.origin + location.pathname.replace(/index\.html$/, '');
+const token = () => { const t = JSON.parse(LS.getItem('hisaab:token') || 'null'); return t && t.exp > Date.now() + 60e3 ? t : null; };
+function signIn(mode) {
+  if (!CONFIG.clientId) return toast('Google sign-in is not set up yet. Follow SETUP.md first.');
+  const state = crypto.randomUUID();
+  sessionStorage.setItem('hisaab:auth', JSON.stringify({ state, mode }));
+  const q = new URLSearchParams({ client_id: CONFIG.clientId, redirect_uri: here, response_type: 'token', scope: SCOPE, state });
+  if (mode === 'choose') q.set('prompt', 'select_account'); else q.set('login_hint', store.email);
+  if (mode === 'silent') q.set('prompt', 'none');
+  location.href = (CONFIG.authUrl || 'https://accounts.google.com/o/oauth2/v2/auth') + '?' + q;
+}
+async function finishSignIn() {
+  if (!/(^#|&)(access_token|error)=/.test(location.hash)) return;
+  const q = new URLSearchParams(location.hash.slice(1)), saved = JSON.parse(sessionStorage.getItem('hisaab:auth') || 'null');
+  sessionStorage.removeItem('hisaab:auth');
+  history.replaceState(null, '', here);
+  if (!saved || q.get('state') !== saved.state) return;
+  if (!q.get('access_token')) { if (saved.mode !== 'silent') toast('Sign-in was cancelled.'); return; }
+  if (!(q.get('scope') || '').split(' ').includes(SCOPE)) return toast('Google Drive permission was not allowed. Sign in again and tick it.');
+  const t = { t: q.get('access_token'), exp: Date.now() + Number(q.get('expires_in') || 3600) * 1000 };
+  try { t.email = (await new Google(t.t, CONFIG).me()).emailAddress; } catch (e) { return toast('Sign-in failed: ' + e.message); }
+  LS.setItem('hisaab:token', JSON.stringify(t));
+  LS.setItem('hisaab:active', t.email);
+  store = new Store(t.email);
+  const local = new Store('local');
+  if (local.count && confirm(`Move the entries already on this device into ${t.email}?`)) { queueAll(store, local); local.clear(); }
+}
+function signOut() {
+  if (store.pending && !confirm(`${store.pending} changes are not in Google Sheets yet. They stay on this device until you sign in to this account again. Sign out?`)) return;
+  LS.removeItem('hisaab:token'); LS.removeItem('hisaab:active');
+  store = new Store(); status = statusErr = '';
+  $('#dlg').close(); render();
+}
+
+/* ---------- sync ---------- */
+const signedIn = () => store.email !== 'local';
+const ready = () => signedIn() && token()?.email === store.email;
+const typing = () => document.activeElement?.tagName === 'TEXTAREA';
+function later() { clearTimeout(timer); timer = setTimeout(runSync, 700); }
+async function runSync() {
+  if (!ready() || !navigator.onLine) return paintStatus();
+  if (busy) { again = true; return; }
+  busy = true; paintStatus();
+  const s = store;
+  try {
+    const { bad } = await sync(s, new Google(token().t, CONFIG));
+    status = ''; statusErr = bad ? `${bad} row${bad > 1 ? 's' : ''} in your Google Sheet could not be read (check the date and amount). They were left untouched.` : '';
+  } catch (e) {
+    if (e.status === 401) LS.removeItem('hisaab:token');
+    const quiet = e.status === 0 || e.status === 401;
+    status = quiet ? '' : e.status === 404 ? 'missing' : 'error';
+    statusErr = quiet ? '' : e.status === 404 ? 'Your Google Sheet was not found. It may have been deleted.' : e.message || String(e);
+  }
+  busy = false;
+  if (s === store) { store.load(); typing() ? paintStatus() : render(); }
+  if (again) { again = false; later(); }
+}
+function statusText() {
+  if (!signedIn()) return 'Only on this device';
+  if (busy) return 'Syncing…';
+  if (!navigator.onLine) return store.pending ? `Offline, ${store.pending} waiting` : 'Offline';
+  if (!ready()) return 'Tap to reconnect';
+  if (status) return 'Sync problem';
+  if (store.pending) return `${store.pending} waiting`;
+  return store.p.lastSync ? 'Saved to Sheets' : 'Connecting…';
+}
+function paintStatus() { const b = $('#status'); if (b) { b.textContent = statusText(); const bad = status || (signedIn() && !ready()) || !navigator.onLine; b.className = 'chip stat' + (bad ? ' amber' : signedIn() ? ' fine' : ''); b.innerHTML = `<i></i><span>${b.textContent}</span>`; } }
+function change(ops) { store.apply(ops); render(); later(); }
+
+/* ---------- pages ---------- */
+const empty = t => `<p class="empty">${t}</p>`;
+function entry(kind, r) {
+  const group = r.source || r.category, fund = r.category && store.paidFrom(r), shown = fund && (r.special || fund !== store.spendFrom);
+  const sub = [r.note && group, r.special && 'Special event', shown && 'from ' + fund].filter(Boolean).join(', ').replace(/^from/, 'From');
+  return `<button class="row" data-do="edit" data-kind="${kind}" data-id="${esc(r.id)}"><span>${esc(r.note || group)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><span class="amt ${kind === 'Income' ? 'in' : ''}">${fmt(r.amount)}</span></button>`;
+}
+const newest = a => [...a].sort((x, y) => y.date.localeCompare(x.date) || y.id.localeCompare(x.id));
+function byDay(kind, rows) {
+  let d = '', h = '';
+  for (const r of newest(rows)) { if (r.date !== d) h += `<div class="day">${dName(d = r.date)}</div>`; h += entry(kind, r); }
+  return h;
+}
+const PATHS = {
+  home: 'M3 11l9-8 9 8M5.5 9.5V20h13V9.5M10 20v-6h4v6', income: 'M12 3v13M6.5 11l5.5 5.5 5.5-5.5M4 21h16', budget: 'M12 3a9 9 0 1 0 9 9h-9zM16 3.5A9 9 0 0 1 20.5 8H16z',
+  expenses: 'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6M9 12h6', year: 'M4 21h16M6.5 17v-6M12 17V5M17.5 17v-9', down: 'M6 9.5l6 6 6-6', info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v5.5M12 7.5v.01', report: 'M6 3h9l4 4v14H6zM14.5 3v4.5H19M9.5 12h6M9.5 16h6', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', plus: 'M12 5v14M5 12h14', check: 'M5 12.5l4.5 4.5L19 7.5',
+};
+const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
+const tip = k => `<button type="button" class="info" data-do="help" data-v="${k}" aria-label="About: ${esc(HELP(store.spendFrom)[k][0])}" title="What is this?">${icon('info')}</button>`;
+const bar = (v, max) => `<div class="bar"><i class="${v > max ? 'x' : ''}" style="width:${max > 0 ? Math.min(100, v / max * 100) : v > 0 ? 100 : 0}%"></i></div>`;
+const line = (label, amt, sub = '', cls = '') => `<div class="row"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><span class="amt ${cls}">${amt}</span></div>`;
+const diff = M => !M.base ? '<span class="mute">–</span>' : Math.round(M.spent) === Math.round(M.limit) ? 'On budget' : M.spent > M.limit ? `<span class="over">+ ${fmt(M.spent - M.limit)}</span>` : `<span class="ok">- ${fmt(M.limit - M.spent)}</span>`;
+// Each budget line keeps one colour everywhere, in the order the lines were first used.
+function dot(name) {
+  const names = [...new Set([...store.data.Budgets.map(r => r.category), ...store.plan(thisMonth()).rows.map(r => r.category)])], i = names.indexOf(name);
+  return `var(--c${i >= 0 && i < 8 ? i + 1 : 0})`;
+}
+const mark = name => `<i class="dot" style="background:${dot(name)}"></i>`;
+// Amounts by name as one-colour bars, largest first.
+function ranked(sums, tone = '', sub = () => '') {
+  const list = Object.entries(sums).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]), top = list[0]?.[1];
+  return list.map(([k, v]) => `<div class="rank ${tone}"><span>${esc(k)}${sub(k) ? `<small>${sub(k)}</small>` : ''}</span><b>${fmt(v)}</b><div class="bar"><i style="width:${Math.max(1, v / top * 100)}%"></i></div></div>`).join('');
+}
+function spendBar(M) {
+  if (!M.base) return `<span class="mute">Spent so far${tip('left')}</span><b>${rs(M.spent)}</b><p class="mute">Add this month’s income and your spending limit appears here.</p>`;
+  const [y, k] = M.m.split('-').map(Number), days = M.m === thisMonth() ? new Date(y, k, 0).getDate() - new Date().getDate() + 1 : 0;
+  return `<span class="mute">${M.left < 0 ? 'Over your monthly budget by' : 'Left to spend this month'}${tip('left')}</span><b class="${M.left < 0 ? 'over' : ''}">${rs(Math.abs(M.left))}</b>${bar(M.spent, M.limit)}
+<div class="ends"><span><strong>${fmt(M.spent)}</strong> spent</span><span><strong>${fmt(M.limit)}</strong> monthly budget</span></div>${days && M.left > 0 ? `<p class="pace">That is about <strong>${rs(M.left / days)} a day</strong> for the ${days > 1 ? `${days} days` : 'day'} left.</p>` : ''}`;
+}
+// Every fund over all months, whatever month is on screen.
+// A table that stays closed until asked for; the choice is remembered on this device.
+const unfolded = k => LS.getItem('hisaab:open:' + k) === '1';
+const fold = (k, title, key, total, html) => `<section><div class="head fold"><div><h2>${title}${tip(key)}</h2><p class="mute">Year total <strong>${fmt(total)}</strong></p></div><button class="chip" data-do="fold" data-v="${k}" aria-expanded="${unfolded(k)}" aria-label="${unfolded(k) ? 'Hide' : 'Show'} ${title}">${unfolded(k) ? 'Hide' : 'Show'}${icon('down')}</button></div>${unfolded(k) ? html : ''}</section>`;
+function fundTiles(all = store.funds('9999-12'), start) {
+  const names = new Set([...store.plan(thisMonth()).rows.map(r => r.category), ...Object.keys(all)]);
+  return `<div class="funds">${[...names].map(k => {
+    const f = all[k] || { added: 0, spent: 0, balance: 0 }, pair = (t, v) => `<div class="pair"><span>${t}</span><span>${fmt(v)}</span></div>`;
+    return `<div><div class="fhead"><span>${mark(k)}${esc(k)}</span><button class="rep" data-do="report" data-v="${esc(k)}" aria-label="${esc(k)} report" title="See report">${icon('report')}</button></div><b class="${f.balance < -.5 ? 'over' : ''}">${fmt(f.balance)}</b>${start && Math.round(f.start || 0) ? pair('From before', f.start) : ''}${pair('Added', f.added)}${pair('Spent', f.spent)}</div>`;
+  }).join('')}</div>`;
+}
+const steps = M => `<section class="steps"><h2>Start ${mName(M.m, { month: 'long' })} in three steps${tip('steps')}</h2><ol>
+<li><div><strong>Add your income</strong><span>Your budget is worked out from it.</span></div><button class="btn" data-do="add" data-kind="Income">Add income</button></li>
+<li><div><strong>Set money aside</strong><span>Move it to each bank or envelope, then mark it in Budget.</span></div></li>
+<li><div><strong>Add expenses as you spend</strong><span>Home shows what is left.</span></div></li></ol></section>`;
+
+const views = {
+  home(M) {
+    const moved = M.plan.rows.filter(r => r.moved).length, n = M.plan.rows.length;
+    const tile = (to, name, label, value, sub, cls = '') => `<div class="tilebox">${tip({ income: 'income', expenses: 'spending', budget: 'set' }[to])}<button class="tile" data-go="${to}">${icon(name)}<span>${label}</span><b class="${cls}">${value}</b><small>${sub}</small></button></div>`;
+    const other = [M.special && `${fmt(M.special)} on special events`, M.fromFunds && `${fmt(M.fromFunds)} paid from funds`].filter(Boolean);
+    const count = M.inc.length;
+    return `${!M.base && !M.exp.length ? steps(M) : `<section class="hero">${spendBar(M)}</section>`}
+<div class="tiles">${tile('income', 'income', 'Income', fmt(M.earned), count ? `${count} payment${count > 1 ? 's' : ''}` : 'Nothing added yet', 'in')}${tile('expenses', 'expenses', 'All spending', fmt(M.spent + M.special + M.fromFunds), other.length ? 'Includes ' + other.join(' and ') : 'This month')}${tile('budget', 'check', 'Set aside', `${moved} of ${n}`, moved === n ? 'All done' : `${n - moved} budget line${n - moved > 1 ? 's' : ''} to go`)}</div>
+<section><h2>Fund balances${tip('funds')}</h2><p class="mute">What you have now, counting every month.</p>${fundTiles()}</section>
+<div class="two"><section><div class="head"><h2>Recent expenses${tip('recent')}</h2><button class="chip" data-go="expenses">See all</button></div>${newest(M.exp).slice(0, 5).map(r => entry('Expenses', r)).join('') || empty('No expenses this month.')}</section>
+<div>${M.exp.length ? `<section><h2>Spending by category${tip('bycat')}</h2>${ranked(by(M.exp, 'category'))}</section>` : ''}<section><h2>Remarks${tip('remarks')}</h2><textarea id="remark" aria-label="Remarks for this month" placeholder="Anything to remember about this month">${esc(M.remark)}</textarea></section></div></div>`;
+  },
+  income(M) {
+    const s = by(M.inc, 'source');
+    return `<section class="hero"><span class="mute">Income this month${tip('income')}</span><b class="in">${rs(M.earned)}</b><button class="btn" data-do="add" data-kind="Income">${icon('plus')}Add income</button></section>
+<div class="two"><section><h2>Payments received${tip('payments')}</h2>${byDay('Income', M.inc) || empty('No income added for this month.')}</section>
+<section><h2>By source${tip('sources')}</h2>${ranked(s, 'blue') || empty('Your sources appear here once you add a payment.')}</section></div>`;
+  },
+  budget(M) {
+    const rest = M.base * (100 - M.percent) / 100, moved = M.plan.rows.filter(r => r.moved).length, n = M.plan.rows.length;
+    const warn = M.percent === 100 ? '' : `<p class="warn">${rest > 0 || M.percent < 100 ? `${round2(100 - M.percent)}% (${rs(rest)}) is not allocated to anything yet.` : `Your lines add up to ${M.percent}%, which is ${rs(-rest)} more than you have.`}</p>`;
+    return `<section class="hero"><span class="mute">${M.manual ? 'Amount to budget, set by you' : 'Amount to budget, from this month’s income'}${tip('amount')}</span><b>${rs(M.base)}</b>
+<div class="split" role="img" aria-label="How the budget is split">${M.plan.rows.filter(r => r.percent > 0).map(r => `<i style="flex:${r.percent};background:${dot(r.category)}" title="${esc(r.category)}: ${r.percent}%, ${rs(r.amount)}"></i>`).join('')}</div>${warn}
+<div class="chips"><button class="chip" data-do="plan">Edit the split</button><button class="chip" data-do="base">${M.manual ? 'Change amount' : 'Use a different amount'}</button>${M.manual ? `<button class="chip" data-do="base-auto">Use total income (${fmt(M.earned)})</button>` : ''}</div></section>
+<section><div class="head"><div><h2>${moved} of ${n} set aside${tip('aside')}</h2><p class="mute">Move the money first, then press Set aside.</p></div>${M.base && moved < n ? '<button class="chip" data-do="allmoved">Mark all</button>' : ''}</div>
+${M.plan.rows.map(r => `<div class="row plan"><span>${mark(r.category)}<span>${esc(r.category)}<small>${r.percent}%${r.account ? ' to ' + esc(r.account) : ''}</small></span></span><span class="amt">${fmt(r.amount)}</span><button class="aside" aria-pressed="${!!r.moved}" aria-label="${esc(r.category)}: set aside" data-do="moved" data-id="${esc(r.id)}" ${M.base || r.moved ? '' : 'disabled'}>${r.moved ? icon('check') + 'Done' : 'Set aside'}</button></div>`).join('')}
+${M.base ? '' : '<p class="mute" style="margin-top:10px">Add income first, so there is money to set aside.</p>'}</section>`;
+  },
+  expenses(M) {
+    const cats = [...new Set([...store.list('categories'), ...M.exp.map(r => r.category)])], events = M.exp.filter(r => r.special);
+    if (filter && filter !== '*' && !cats.includes(filter)) filter = '';
+    const bal = store.funds('9999-12'), rows = M.exp.filter(r => !filter || (filter === '*' ? r.special : r.category === filter));
+    const ch = (v, t) => `<button class="chip" aria-pressed="${filter === v}" data-do="filter" data-v="${esc(v)}">${esc(t)}</button>`;
+    return `<section class="hero">${spendBar(M)}<button class="btn" data-do="add" data-kind="Expenses">${icon('plus')}Add expense</button></section>
+<div class="two"><section><h2>All expenses${tip('list')}</h2><div class="chips" style="margin:10px 0 14px">${ch('', 'All')}${cats.map(c => ch(c, c)).join('')}${ch('*', 'Special events')}</div>${byDay('Expenses', rows) || empty(filter ? 'Nothing here for this month.' : 'No expenses this month.')}</section>
+<div><section><h2>From your monthly budget${tip('monthly')}</h2>${ranked(by(M.normal, 'category')) || empty('Nothing spent yet.')}${line('<b>Total</b>', fmt(M.spent))}</section>
+${events.length ? `<section><h2>Special events${tip('special')}</h2>${Object.entries(by(events.map(r => ({ ...r, from: store.paidFrom(r) })), 'from')).map(([k, v]) => line(k ? `${mark(k)}From ${esc(k)}` : 'Not taken from any budget line', fmt(v))).join('')}</section>` : ''}
+${M.fromFunds ? `<section><h2>Paid from funds${tip('fromfunds')}</h2>${Object.entries(by(M.funded.map(r => ({ ...r, from: store.paidFrom(r) })), 'from')).map(([k, v]) => line(mark(k) + esc(k), fmt(v), `${fmt(bal[k]?.balance)} left in this fund`)).join('')}</section>` : ''}</div></div>`;
+  },
+  year() {
+    const y = month.slice(0, 4), Ms = Array.from({ length: 12 }, (_, i) => store.month(`${y}-${String(i + 1).padStart(2, '0')}`));
+    const inYear = store.funds(y + '-12', y + '-01'), all = store.funds(y + '-12');
+    const src = [...new Set([...store.list('sources'), ...Ms.flatMap(M => M.inc.map(r => r.source))])], cat = [...new Set([...store.list('categories').filter(c => store.fundOf(c) === store.spendFrom), ...Ms.flatMap(M => M.normal.map(r => r.category))])];
+    const tot = f => Ms.reduce((t, M) => t + f(M), 0), c = n => `<td>${n ? fmt(n) : '<span class="mute">–</span>'}</td>`;
+    const table = (heads, row, foot) => `<div class="scroll"><table><thead><tr><th>Month</th>${heads.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${Ms.map(M => `<tr><th scope="row"><button data-do="open" data-v="${M.m}">${mName(M.m, { month: 'long' })}</button></th>${row(M)}</tr>`).join('')}</tbody><tfoot><tr><th>Year total</th>${foot}</tr></tfoot></table></div>`;
+    const budget = M => M.base ? M.limit : 0, yb = tot(budget), ys = tot(M => M.spent), out = M => M.spent + M.special + M.fromFunds, top = Math.max(1, ...Ms.map(M => Math.max(M.earned, out(M))));
+    const funds = {};
+    for (const [k, f] of Object.entries(all)) { const n = inYear[k] || { added: 0, spent: 0, balance: 0 }; funds[k] = { ...n, start: f.balance - n.balance, balance: f.balance }; }
+    const col = (v, cls) => `<i class="${cls}" style="height:${v / top * 100}%"></i>`;
+    return `<section><h2>Income and spending${tip('chart')}</h2><div class="sums"><div><span class="mute">Income</span><b>${fmt(tot(M => M.earned))}</b></div><div><span class="mute">All spending</span><b>${fmt(tot(out))}</b></div></div>
+<div class="key"><span><i class="a"></i>Income</span><span><i class="b"></i>All spending</span><span class="mute">Select a month to open it</span></div>
+<div class="cols">${Ms.map(M => { const full = mName(M.m, { month: 'long' }); return `<button data-do="open" data-v="${M.m}" aria-label="${full}: income ${fmt(M.earned)}, spending ${fmt(out(M))}"><span class="plot">${col(M.earned, 'a')}${col(out(M), 'b')}</span><span>${full.slice(0, 3)}</span><span class="tip"><strong>${full}</strong><br>Income ${fmt(M.earned)}<br>Spending ${fmt(out(M))}</span></button>`; }).join('')}</div></section>
+<section><h2>Fund balances at the end of ${y}${tip('yearfunds')}</h2>${fundTiles(funds, true)}</section>
+${fold('income', 'Income by month', 'incometable', tot(M => M.earned), table([...src, 'Total'], M => { const s = by(M.inc, 'source'); return src.map(n => c(s[n])).join('') + c(M.earned); }, src.map(n => c(tot(M => by(M.inc, 'source')[n] || 0))).join('') + c(tot(M => M.earned))))}
+${fold('expenses', 'Expenses by month', 'expensetable', ys, table([...cat, 'Total', 'Budget', 'Difference', 'Special events', 'Paid from funds'], M => { const s = by(M.normal, 'category'); return cat.map(n => c(s[n])).join('') + c(M.spent) + c(budget(M)) + `<td>${diff(M)}</td>` + c(M.special) + c(M.fromFunds); }, cat.map(n => c(tot(M => by(M.normal, 'category')[n] || 0))).join('') + c(ys) + c(yb) + `<td>${diff({ base: yb, limit: yb, spent: ys })}</td>` + c(tot(M => M.special)) + c(tot(M => M.fromFunds))))}`;
+  },
+};
+
+function render() {
+  const yr = page === 'year', step = yr ? 12 : 1, cur = yr ? month.slice(0, 4) === thisMonth().slice(0, 4) : month === thisMonth();
+  const kind = page === 'income' ? 'Income' : 'Expenses';
+  $('#app').innerHTML = `<nav aria-label="Pages"><div class="name">Finance Hub</div>${Object.entries(PAGES).map(([k, v]) => `<button data-go="${k}" ${k === page ? 'aria-current="page"' : ''}>${icon(k)}${v}</button>`).join('')}<button class="quick" data-do="add" data-kind="Expenses">${icon('plus')}Add expense</button></nav>
+<main><header><div class="month"><button class="ib" data-do="shift" data-v="${-step}" aria-label="Previous ${yr ? 'year' : 'month'}">‹</button><h1>${yr ? month.slice(0, 4) : mName(month)}</h1><button class="ib" data-do="shift" data-v="${step}" aria-label="Next ${yr ? 'year' : 'month'}">›</button></div>${cur ? '' : `<button class="chip now" data-do="today">${yr ? 'This year' : 'This month'}</button>`}<button id="status" data-do="status"></button><button class="ib gear" data-do="settings" aria-label="Settings" title="Settings">${icon('gear')}</button></header>
+${signedIn() ? '' : '<div class="note"><span>Sign in with Google to save to your own Google Sheet and see it on your phone and PC.</span><button class="btn" data-do="signin">Sign in with Google</button></div>'}${statusErr ? `<div class="note"><span>${esc(statusErr)}</span>${status === 'missing' ? '<button class="btn" data-do="recreate">Create a new sheet</button>' : ''}</div>` : ''}
+${views[page](store.month(month))}</main>${page === 'home' ? `<button class="btn fab" data-do="add" data-kind="${kind}">${icon('plus')}Expense</button>` : ''}`;
+  paintStatus();
+}
+
+/* ---------- dialogs ---------- */
+function open(html, onSubmit, wide) {
+  const d = $('#dlg'); d.className = wide ? 'wide' : '';
+  d.innerHTML = `<form novalidate>${html}</form>`;
+  d.querySelector('form').onsubmit = e => { e.preventDefault(); const err = onSubmit?.(new FormData(e.target)); if (err) d.querySelector('.err').textContent = err; else d.close(); };
+  if (!d.open) { d.showModal(); d.scrollTop = 0; }
+}
+const acts = (label, left = '') => `<p class="err" role="alert"></p><div class="acts">${left ? `<span class="left">${left}</span>` : ''}<button type="button" class="btn alt" data-do="close">Cancel</button><button class="btn">${label}</button></div>`;
+function entryDialog(kind, r) {
+  const inc = kind === 'Income', key = inc ? 'source' : 'category', list = store.list(inc ? 'sources' : 'categories');
+  const last = LS.getItem('hisaab:last:' + key);
+  const v = r || { date: month === thisMonth() ? isoDate(new Date()) : month + '-01', [key]: list.includes(last) ? last : list[0] };
+  const opts = list.includes(v[key]) ? list : [v[key], ...list];
+  const bal = store.funds('9999-12'), lines = [...new Set([...store.plan(v.date.slice(0, 7)).rows.map(x => x.category), store.paidFrom(v)].filter(x => x && !inc))];
+  const froms = [['Yes', 'No budget line, just record it'], ...lines.map(x => [x, x === store.spendFrom ? `${x} (this month’s budget)` : `${x} (${rs(bal[x]?.balance || 0)} left)`])];
+  open(`<h2>${r ? 'Edit' : 'Add'} ${inc ? 'income' : 'expense'}</h2>
+<label class="big">Amount (PKR)<input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${r ? r.amount : ''}" autofocus></label><p id="sumup" class="mute" aria-live="polite"></p>
+<fieldset><legend>${inc ? 'Where is it from?' : 'What is it for?'}</legend><div class="pills">${opts.map(o => `<label><input type="radio" name="${key}" value="${esc(o)}" ${o === v[key] ? 'checked' : ''}><span>${esc(o)}</span></label>`).join('')}</div>${inc ? '' : '<p class="mute" id="fundinfo"></p>'}</fieldset>
+<fieldset><legend>Date</legend><div class="when"><button type="button" class="chip" data-do="when" data-v="0">Today</button><button type="button" class="chip" data-do="when" data-v="1">Yesterday</button><input type="date" name="date" aria-label="Date" value="${v.date}"></div></fieldset>
+<label>Note (optional)<input name="note" maxlength="300" autocomplete="off" value="${esc(v.note)}"></label>
+${inc ? '' : `<label class="check"><input type="checkbox" name="special" ${v.special ? 'checked' : ''}><span>Special event<small>Such as Eid or a wedding.</small></span></label><label id="frombox">Take it from<select name="from">${froms.map(([x, t]) => `<option value="${esc(x)}" ${x === (v.special || 'Yes') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`}
+${acts('Save', r ? `<button type="button" class="btn danger" data-do="delete" data-kind="${kind}" data-id="${esc(r.id)}">Delete</button>` : '')}`, f => {
+    const amount = parseAmount(f.get('amount')), date = f.get('date');
+    if (!(amount > 0)) return 'Enter an amount, for example 1500.';
+    if (!/^\d{4}-\d\d-\d\d$/.test(date)) return 'Choose a date.';
+    const row = { id: r?.id || uid(), date, month: date.slice(0, 7), [key]: f.get(key), amount, note: f.get('note').trim() };
+    if (!inc) row.special = f.get('special') ? f.get('from') : '';
+    LS.setItem('hisaab:last:' + key, row[key]);
+    change([...store.planOps(row.month), { op: 'put', table: kind, row }]);
+    toast(row.month === month ? 'Saved' : `Saved in ${mName(row.month)}`);
+  });
+  const form = $('#dlg form'), total = () => { const n = parseAmount(form.amount.value); $('#sumup').textContent = n >= 1000 ? rs(n) : ''; };
+  form.amount.oninput = total; total();
+  if (inc) return;
+  const info = () => {
+    const fund = store.fundOf(form.category.value), own = fund !== store.spendFrom;
+    $('#fundinfo').textContent = own ? `Comes out of your ${fund} fund, which has ${rs(store.funds('9999-12')[fund]?.balance || 0)}.` : 'Comes out of this month’s budget.';
+    $('#fundinfo').hidden = form.special.checked; $('#frombox').hidden = !form.special.checked;
+  };
+  form.onchange = e => {
+    // A category that already has its own fund starts with that fund chosen.
+    if (e.target === form.special && form.special.checked && !v.special) { const own = store.fundOf(form.category.value); form.from.value = own === store.spendFrom ? 'Yes' : own; }
+    info();
+    if (e.target === form.special && form.special.checked) $('#frombox').scrollIntoView({ block: 'nearest' });
+  };
+  info();
+}
+function planTotal() {
+  const t = round2([...document.querySelectorAll('[name=pct]')].reduce((a, i) => a + (Number(i.value) || 0), 0));
+  $('#sum').innerHTML = `Total <b class="${t === 100 ? 'ok' : 'over'}">${t}%</b>${t === 100 ? '' : t < 100 ? `, ${round2(100 - t)}% left to allocate` : `, ${round2(t - 100)}% too much`}`;
+}
+function planDialog() {
+  const M = store.month(month);
+  const row = r => `<div class="prow"><input name="cat" aria-label="Category" placeholder="Category" value="${esc(r.category)}"><input name="pct" aria-label="Percent" inputmode="decimal" placeholder="%" value="${r.percent ?? ''}"><input class="acc" name="acc" aria-label="Where it is kept" placeholder="Bank or envelope" value="${esc(r.account)}"><button type="button" class="ib" data-do="rmline" aria-label="Remove line">×</button></div>`;
+  open(`<h2>${mName(month)} plan</h2><p class="small mute" style="margin-bottom:8px">Changes apply to this month, and to later months that have no saved plan yet.</p><div id="lines">${M.plan.rows.map(row).join('')}</div>
+<button type="button" class="chip" id="addline">Add a line</button><p id="sum" style="margin-top:12px"></p>${acts('Save plan')}`, f => {
+    const acc = f.getAll('acc'), pct = f.getAll('pct');
+    const rows = f.getAll('cat').map((c, i) => ({ category: c.trim(), percent: Number(pct[i] || 0), account: acc[i].trim() })).filter(r => r.category || r.percent);
+    if (!rows.length) return 'Keep at least one line.';
+    if (rows.some(r => !r.category || !(r.percent >= 0))) return 'Every line needs a name and a percentage.';
+    if (new Set(rows.map(r => r.category.toLowerCase())).size < rows.length) return 'Two lines have the same name.';
+    const old = Object.fromEntries(M.plan.rows.map(r => [r.id, r]));
+    const puts = rows.map(r => { const id = planId(month, r.category), moved = old[id]?.moved || ''; delete old[id]; return { op: 'put', table: 'Budgets', row: { month, ...r, moved, id } }; });
+    change([...Object.keys(old).map(id => ({ op: 'del', table: 'Budgets', row: { id } })), ...puts]);
+    toast('Plan saved');
+  }, true);
+  planTotal(); $('#lines').oninput = planTotal;
+  $('#addline').onclick = () => { $('#lines').insertAdjacentHTML('beforeend', row({ category: '' })); $('#lines .prow:last-child input').focus(); };
+}
+function reportDialog(name, year) {
+  const all = store.ledger(name), now = +thisMonth().slice(0, 4), years = all.map(r => +r.month.slice(0, 4));
+  const first = Math.min(now, ...years), last = Math.max(now, ...years), y = Math.min(last, Math.max(first, year));
+  const rows = all.filter(r => +r.month.slice(0, 4) === y), start = all.filter(r => +r.month.slice(0, 4) < y).pop()?.balance || 0;
+  const sum = k => rows.reduce((t, r) => t + r[k], 0), left = rows.at(-1)?.balance ?? start, cls = v => v < -.5 ? 'over' : '';
+  const amt = (v, sign) => Math.round(v) ? `${sign}${fmt(v)}` : '<span class="mute">–</span>';
+  const turn = (to, label, sign) => `<button type="button" class="ib" data-do="ryear" data-v="${esc(name)}" data-y="${to}" aria-label="${label}" ${to < first || to > last ? 'disabled' : ''}>${sign}</button>`;
+  open(`<h2>${mark(name)}${esc(name)} report${tip('report')}</h2>
+<div class="ryear">${turn(y - 1, 'Previous year', '‹')}<strong>${y}</strong>${turn(y + 1, 'Next year', '›')}</div>
+<div class="rtotal"><h3>Full year ${y}</h3><div class="sums"><div><span class="mute">Added</span><b>${fmt(sum('added'))}</b></div><div><span class="mute">Spent</span><b>${fmt(sum('spent'))}</b></div><div><span class="mute">Left</span><b class="${cls(left)}">${fmt(left)}</b></div></div>${Math.round(start) ? `<p class="mute">Left includes ${fmt(start)} carried over from ${y - 1}.</p>` : ''}</div>
+${rows.length ? `<div class="rhead rgrid"><span>Month</span><span>Added</span><span>Spent</span><span>Left</span></div>` : empty(`Nothing recorded in ${y}.`)}
+${rows.map(r => `<div class="rmonth"><div class="rgrid"><strong>${mName(r.month, { month: 'long' })}</strong><span class="ok">${amt(r.added, '+ ')}</span><span>${amt(r.spent, '- ')}</span><strong class="${cls(r.balance)}">${fmt(r.balance)}</strong></div>${Math.round(r.waiting) ? `<p class="mute">${fmt(r.waiting)} budgeted, not set aside yet</p>` : ''}</div>`).join('')}
+${Math.round(left) ? `<p class="carry">${left < 0 ? `The ${fmt(-left)} overspent` : `The ${fmt(left)} left`} ${y < now ? 'carried' : 'carries'} over into ${y + 1}.</p>` : ''}
+<div class="acts"><button type="button" class="btn" data-do="close">Close</button></div>`, null, true);
+}
+function settingsDialog() {
+  const block = (k, title) => `<div class="set"><h3>${title}${tip('setsources')}</h3><div class="chips">${store.list(k).map(n => `<button type="button" class="chip" data-do="unlist" data-k="${k}" data-v="${esc(n)}" aria-label="Remove ${esc(n)}">${esc(n)} ×</button>`).join('')}</div><div class="add"><input id="new-${k}" aria-label="New name" placeholder="Add new" maxlength="40"><button type="button" class="btn alt" data-do="enlist" data-k="${k}">Add</button></div></div>`;
+  const funds = [...new Set([store.spendFrom, ...store.plan(month).rows.map(r => r.category)])];
+  const pick = (c, attr) => { const v = c ? store.fundOf(c) : store.spendFrom; return `<select ${attr}>${[...new Set([...funds, v])].map(n => `<option value="${esc(n)}" ${n === v ? 'selected' : ''}>${esc(n)}${n === store.spendFrom ? ' (monthly budget)' : ''}</option>`).join('')}</select>`; };
+  const cats = `<div class="set"><h3>Expense categories${tip('setcats')}</h3><p class="small mute">Choose which budget line each category is paid from. Any line other than the monthly budget uses the balance you have built up in it.</p>${store.list('categories').map(c => `<div class="crow"><span>${esc(c)}</span>${pick(c, `data-from="${esc(c)}" aria-label="${esc(c)} is paid from"`)}<button type="button" class="ib" data-do="unlist" data-k="categories" data-v="${esc(c)}" aria-label="Remove ${esc(c)}">×</button></div>`).join('')}
+<div class="crow new"><input id="new-categories" aria-label="New category" placeholder="New category" maxlength="40">${pick('', 'id="new-from" aria-label="New category is paid from"')}<button type="button" class="btn alt" data-do="enlist" data-k="categories">Add</button></div></div>`;
+  const account = signedIn()
+    ? `<p style="overflow-wrap:anywhere">${esc(store.email)}</p><div class="chips">${store.p.sheetId ? `<a class="chip" style="color:inherit" target="_blank" rel="noopener" href="https://docs.google.com/spreadsheets/d/${esc(store.p.sheetId)}/edit">Open my Google Sheet</a>` : ''}<button type="button" class="chip" data-do="signin">Switch account</button><button type="button" class="chip" data-do="signout">Sign out</button></div><p class="small mute">Each account has its own sheet. Switching never mixes their entries.</p>`
+    : '<p class="mute">Entries are only on this device.</p><div class="chips"><button type="button" class="btn" data-do="signin">Sign in with Google</button></div>';
+  open(`<h2>Settings</h2><div class="set"><h3>Google account${tip('account')}</h3>${account}</div>${block('sources', 'Income sources')}${cats}
+<p class="small mute" style="margin-bottom:12px">Removing a name keeps its old entries.</p>
+<div class="set"><h3>Monthly budget line${tip('main')}</h3><p class="small mute" style="margin-bottom:6px">Everyday expenses are counted against this line each month.</p><select id="spendFrom" aria-label="Monthly budget line">${funds.map(n => `<option ${n === store.spendFrom ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+<div class="set"><h3>Appearance</h3><div class="chips">${[['', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => `<button type="button" class="chip" aria-pressed="${(LS.getItem('hisaab:theme') || '') === v}" data-do="theme" data-v="${v}">${t}</button>`).join('')}</div></div>
+<div class="set"><h3>Backup${tip('backup')}</h3><button type="button" class="chip" data-do="backup">Download a copy</button> <button type="button" class="chip" data-do="pickfile">Restore from a file</button></div><div class="acts"><button type="button" class="btn" data-do="close">Done</button></div>`);
+}
+// A small box beside the "i". Pressing anywhere else, scrolling or Esc closes it.
+let helpBox, helpShut = {};
+function help(k, btn) {
+  const open = helpBox?.isConnected && helpBox.matches(':popover-open');
+  if (open) helpBox.hidePopover();
+  if ((open && helpBox.from === btn) || (helpShut.from === btn && Date.now() - helpShut.at < 350)) return;
+  helpBox?.remove();
+  const [title, what, how] = HELP(store.spendFrom)[k], box = helpBox = document.createElement('div');
+  box.className = 'help'; box.popover = 'auto'; box.from = btn;
+  box.innerHTML = `<strong>${esc(title)}</strong><p>${esc(what)}</p><p>${esc(how)}</p>`;
+  (btn.closest('dialog') || document.body).append(box);
+  box.addEventListener('beforetoggle', e => { if (e.newState === 'closed') { helpShut = { from: btn, at: Date.now() }; btn.setAttribute('aria-expanded', 'false'); } });
+  box.showPopover(); btn.setAttribute('aria-expanded', 'true');
+  const r = btn.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight, mid = r.left + r.width / 2;
+  const left = Math.max(10, Math.min(mid - 30, innerWidth - w - 10)), up = r.bottom + h + 12 > innerHeight && r.top > h + 12;
+  box.style.left = left + 'px';
+  box.style.top = (up ? r.top - h - 5 : Math.max(10, Math.min(r.bottom + 5, innerHeight - h - 10))) + 'px';
+  box.style.setProperty('--at', mid - left + 'px');
+  box.classList.toggle('up', up);
+  addEventListener('scroll', e => { if (e.target !== box && box.isConnected) box.hidePopover(); }, { capture: true, once: true });
+}
+function saveCopy(name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(store.data, null, 1)], { type: 'application/json' }));
+  a.download = `${name}-${isoDate(new Date())}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function restoreDialog(f) {
+  const b = readBackup(await f.text());
+  if (!b) return toast('That is not a Finance Hub backup file.');
+  const { Income: inc, Expenses: exp, Budgets: plans } = b.data, months = [...inc, ...exp, ...plans].map(r => r.month).sort(), n = (k, one, many) => `<li>${fmt(k)} ${k === 1 ? one : many}</li>`;
+  if (!months.length && !b.data.Settings.length) return toast('That backup is empty.');
+  const span = months.length ? months[0] === months.at(-1) ? mName(months[0]) : `${mName(months[0])} to ${mName(months.at(-1))}` : '';
+  open(`<h2>Restore this backup?</h2><p class="mute" style="overflow-wrap:anywhere">${esc(f.name)}</p>
+<div class="rtotal" style="margin-top:12px">${span ? `<h3>${span}</h3>` : ''}<ul>${n(inc.length, 'income payment', 'income payments')}${n(exp.length, 'expense', 'expenses')}${n(new Set(plans.map(r => r.month)).size, 'monthly budget', 'monthly budgets')}</ul>${b.bad ? `<p class="over">${b.bad} damaged row${b.bad > 1 ? 's' : ''} will be skipped.</p>` : ''}</div>
+<fieldset class="choice"><legend>${signedIn() ? `It will go into ${esc(store.email)}` : 'It will go onto this device'}</legend>
+<label><input type="radio" name="how" value="keep" checked><span>Bring back what is in the file<small>Entries added since the backup stay. Entries that are also in the file go back to how they were in it.</small></span></label>
+<label><input type="radio" name="how" value="replace"><span>Replace everything<small>Entries that are not in the file are deleted. A copy of what you have now is downloaded first.</small></span></label></fieldset>${acts('Restore')}`, form => {
+    const all = form.get('how') === 'replace';
+    if (all && store.count) { if (!confirm('Delete everything that is not in this file?')) return 'Nothing was changed.'; saveCopy('finance-hub-before-restore'); }
+    const k = restore(store, b.data, all); change([]);
+    toast(k ? 'Backup restored' : 'Everything in this file is already here.');
+  });
+}
+function pickFile() {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json';
+  i.onchange = () => i.files[0] && restoreDialog(i.files[0]); i.click();
+}
+function toast(text, undo) {
+  const e = $('#toast'); e.textContent = text;
+  const hide = () => e.matches(':popover-open') && e.hidePopover();
+  if (undo) { const b = document.createElement('button'); b.textContent = 'Undo'; b.onclick = () => { undo(); hide(); }; e.append(b); }
+  hide(); e.showPopover(); clearTimeout(toastT); toastT = setTimeout(hide, undo ? 7000 : 3500);
+}
+
+/* ---------- actions ---------- */
+const theme = () => { document.documentElement.style.colorScheme = LS.getItem('hisaab:theme') || ''; };
+const setFrom = (c, fund) => store.set('from:' + c, fund === store.spendFrom ? '' : fund);
+const act = {
+  add: d => entryDialog(d.kind),
+  edit: d => { const r = store.data[d.kind].find(x => x.id === d.id); if (r) entryDialog(d.kind, r); },
+  delete: d => {
+    const row = store.data[d.kind].find(x => x.id === d.id), s = store;
+    $('#dlg').close(); if (!row) return;
+    change([{ op: 'del', table: d.kind, row: { id: d.id } }]);
+    toast('Deleted', () => { if (s === store) change([{ op: 'put', table: d.kind, row }]); });
+  },
+  moved: d => { const row = store.plan(month).rows.find(r => r.id === d.id); if (row) change([...store.planOps(month), { op: 'put', table: 'Budgets', row: { ...row, moved: row.moved ? '' : 'Yes' } }]); },
+  allmoved: () => change([...store.planOps(month), ...store.plan(month).rows.filter(r => !r.moved).map(r => ({ op: 'put', table: 'Budgets', row: { ...r, moved: 'Yes' } }))]),
+  report: d => reportDialog(d.v, +month.slice(0, 4)),
+  ryear: d => reportDialog(d.v, +d.y),
+  help: (d, b) => help(d.v, b),
+  when: d => { const t = new Date(); t.setDate(t.getDate() - d.v); $('#dlg [name=date]').value = isoDate(t); },
+  theme: d => { LS.setItem('hisaab:theme', d.v); theme(); settingsDialog(); },
+  fold: d => { LS.setItem('hisaab:open:' + d.v, unfolded(d.v) ? '' : '1'); render(); $(`[data-do=fold][data-v=${d.v}]`)?.focus(); },
+  shift: d => { month = shiftMonth(month, +d.v); render(); },
+  today: () => { month = thisMonth(); render(); },
+  open: d => { month = d.v; go('home'); },
+  filter: d => { filter = d.v; render(); },
+  plan: planDialog,
+  rmline: (d, b) => { b.closest('.prow').remove(); planTotal(); },
+  base: () => open(`<h2>Budget amount for ${mName(month)}</h2><label class="big">Amount (PKR)<input name="a" inputmode="decimal" autocomplete="off" value="${store.month(month).base || ''}" autofocus></label>${acts('Save')}`, f => {
+    const a = parseAmount(f.get('a')); if (!(a > 0)) return 'Enter an amount.';
+    store.set('income:' + month, a); change(store.planOps(month));
+  }),
+  'base-auto': () => { store.set('income:' + month, ''); change([]); },
+  settings: settingsDialog, close: () => $('#dlg').close(), signin: () => signIn('choose'), signout: signOut,
+  status: () => !signedIn() ? signIn('choose') : !ready() ? signIn('hint') : runSync(),
+  recreate: () => { store.load(); store.p.sheetId = ''; store.save(); queueAll(store); status = statusErr = ''; runSync(); },
+  enlist: d => {
+    const v = $('#new-' + d.k).value.replace(/\|/g, ' ').trim(), l = store.list(d.k);
+    if (!v) return;
+    if (!l.some(x => x.toLowerCase() === v.toLowerCase())) {
+      store.set(d.k, [...l, v].join(' | '));
+      if (d.k === 'categories') setFrom(v, $('#new-from').value);
+      change([]);
+    }
+    settingsDialog();
+  },
+  unlist: d => { const l = store.list(d.k).filter(x => x !== d.v); if (!l.length) return toast('Keep at least one.'); store.set(d.k, l.join(' | ')); change([]); settingsDialog(); },
+  backup: () => saveCopy('finance-hub'), pickfile: pickFile,
+};
+function go(p) { page = p; history.replaceState(null, '', '#' + p); render(); scrollTo(0, 0); }
+document.addEventListener('click', e => { const b = e.target.closest('[data-do],[data-go]'); if (!b) return; b.dataset.go ? go(b.dataset.go) : act[b.dataset.do](b.dataset, b); });
+document.addEventListener('change', e => {
+  if (e.target.id === 'remark') { store.set('remark:' + month, e.target.value.trim()); later(); paintStatus(); toast('Remark saved'); }
+  if (e.target.id === 'spendFrom') { store.set('spendFrom', e.target.value); change([]); settingsDialog(); }
+  if (e.target.dataset.from) { setFrom(e.target.dataset.from, e.target.value); change([]); toast('Saved'); }
+});
+addEventListener('storage', e => { if (e.key?.startsWith('hisaab:p:')) { store.load(); if (!typing()) render(); } });
+addEventListener('online', runSync); addEventListener('offline', paintStatus);
+
+// Google's pass lasts an hour. Renew it without a tap when the app is opened; try once, then show "Tap to reconnect".
+function renew() {
+  if (!CONFIG.clientId || !signedIn() || ready() || !navigator.onLine || $('#dlg').open || typing()) return false;
+  if (Date.now() - Number(sessionStorage.getItem('hisaab:tried') || 0) < 10 * 60e3) return false;
+  sessionStorage.setItem('hisaab:tried', Date.now()); signIn('silent'); return true;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !renew()) runSync(); });
+setInterval(() => { if (!document.hidden) runSync(); }, 60e3);
+
+theme();
+await finishSignIn();
+render();
+if (!renew()) runSync();
+if ('serviceWorker' in navigator && !CONFIG.mock) navigator.serviceWorker.register('sw.js');
