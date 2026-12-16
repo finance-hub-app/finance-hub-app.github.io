@@ -22,6 +22,9 @@ function colours(store) {
 const grouped = (rows, key, total) => Object.entries(rows.reduce((o, r) => { o[r[key]] = (o[r[key]] || 0) + r.amount; return o; }, {}))
   .map(([name, amount]) => ({ name: name || '–', amount, n: rows.filter(r => (r[key] || '–') === (name || '–')).length, share: total ? amount / total : 0 })).sort((a, b) => b.amount - a.amount);
 
+// What a report holds: everything, or only income, only expenses or only funds.
+export const PARTS = { all: 'Everything', income: 'Income only', expenses: 'Expenses only', funds: 'Funds only' };
+const parts = p => { const part = PARTS[p.part] ? p.part : 'all'; return { part, all: part === 'all', want: k => part === 'all' || part === k, label: part === 'all' ? '' : `  |  ${PARTS[part]}` }; };
 // The period a report covers. kind: 'month' (value 2026-12), 'year' (2026) or 'custom' ({ from, to } as dates).
 export function period(kind, v) {
   if (kind === 'month') return { kind, from: v + '-01', to: lastDay(v), title: monthName(v), name: 'Monthly report' };
@@ -171,7 +174,7 @@ const col = hex => [1, 3, 5].map(i => (parseInt(hex.slice(i, i + 2), 16) / 255).
 const signed = n => (whole(n) < 0 ? '-' : '') + fmt(Math.abs(n));
 
 export function pdf(store, p, made = new Date()) {
-  const R = model(store, p), W = 595, H = 842, X = 40, CW = W - 2 * X, BOTTOM = H - 48, pages = [];
+  const { part, all, want, label } = parts(p), R = model(store, p), W = 595, H = 842, X = 40, CW = W - 2 * X, BOTTOM = H - 48, pages = [];
   let ops, y;
   const page = () => { ops = []; pages.push(ops); y = 40; };
   const rect = (x, top, w, h, c) => ops.push(`${col(c)} rg ${x} ${(H - top - h).toFixed(1)} ${w} ${h} re f`);
@@ -201,51 +204,73 @@ export function pdf(store, p, made = new Date()) {
   page();
   rect(0, 0, W, 92, TEAL);
   text('Finance Hub', X, 42, 21, '#ffffff', true);
-  text(`${R.name}  |  ${R.title}`, X, 66, 12, '#cfe6e1');
+  text(`${R.name}  |  ${R.title}${label}`, X, 66, 12, '#cfe6e1');
   text(`Made on ${dayName(isoDate(made))}`, X, 66, 9, '#cfe6e1', false, 'right', CW);
   y = 112;
-  const boxes = [['Income', R.earned, BLUE], ['All spending', R.all, INK], R.hasBudget ? ['Left to spend', R.left, R.left < 0 ? RED : INK] : ['Spent from monthly budget', R.spent, INK], ['Paid from funds', R.fromFunds, INK]], bw = (CW - 30) / 4;
-  boxes.forEach(([k, v, c], i) => { const x = X + i * (bw + 10); rect(x, y, bw, 56, '#eef2f1'); text(fit(k, bw - 20, 9), x + 12, y + 19, 9, GREY); text(fit(money(v), bw - 20, 14, true), x + 12, y + 41, 14, c, true); });
+  const sumOf = (l, k) => l.reduce((t, f) => t + (f[k] || 0), 0);
+  const boxes = {
+    all: [['Income', R.earned, BLUE], ['All spending', R.all, INK], R.hasBudget ? ['Left to spend', R.left, R.left < 0 ? RED : INK] : ['Spent from monthly budget', R.spent, INK], ['Paid from funds', R.fromFunds, INK]],
+    income: [['Income', R.earned, BLUE], ['Payments', R.inc.length, INK, 1], ['Sources', R.sources.length, INK, 1], ['Biggest source', R.sources[0]?.name || '-', INK, 2]],
+    expenses: [['All spending', R.all, INK], R.hasBudget ? ['Left to spend', R.left, R.left < 0 ? RED : INK] : ['Spent from monthly budget', R.spent, INK], ['Paid from funds', R.fromFunds, INK], ['Special events', R.special, INK]],
+    funds: [['Balance now', sumOf(R.funds, 'balance'), INK], ['Added', sumOf(R.funds, 'added'), INK], ['Moved between funds', sumOf(R.transfers, 'amount'), INK], ['Spent from funds', sumOf(R.funds, 'spent'), INK]],
+  }[part], bw = (CW - 30) / 4;
+  boxes.forEach(([k, v, c, plain], i) => { const x = X + i * (bw + 10); rect(x, y, bw, 56, '#eef2f1'); text(fit(k, bw - 20, 9), x + 12, y + 19, 9, GREY); text(fit(plain === 2 ? v : plain ? fmt(v) : money(v), bw - 20, 14, true), x + 12, y + 41, 14, c, true); });
   y += 66;
-  if (R.partial && R.kind === 'custom') { text(`Monthly budget and "left to spend" count only months that are fully inside these dates. Fund balances count whole months (${R.fundsFrom} to ${R.fundsTo}).`, X, y + 6, 8, GREY); y += 18; }
+  if (R.partial && R.kind === 'custom' && part !== 'income') { text(`Monthly budget and "left to spend" count only months that are fully inside these dates. Fund balances count whole months (${R.fundsFrom} to ${R.fundsTo}).`, X, y + 6, 8, GREY); y += 18; }
   y += 6;
 
-  if (R.rows.length > 1) {
+  const shown = R.rows.filter(r => r.earned || r.all || r.budget);
+  if (R.rows.length > 1 && part === 'income') { title('Month by month'); table([{ h: 'Month', w: CW - 180, get: r => `${r.name} ${r.m.slice(0, 4)}${r.full ? '' : ' (part)'}` }, Num('Payments', 90, 'n'), Num('Income', 90, 'earned')], shown.map(r => ({ ...r, n: r.inc.length })), ['Total', fmt(R.inc.length), fmt(R.earned)]); }
+  if (R.rows.length > 1 && part === 'expenses') {
+    title('Month by month');
+    table([{ h: 'Month', w: CW - 6 * 70, get: r => `${r.name} ${r.m.slice(0, 4)}${r.full ? '' : ' (part)'}` }, { ...Num('Budget', 70, 'budget'), get: r => r.hasBudget ? fmt(r.budget) : '-' }, Num('Spent', 70, 'spent'),
+      { h: 'Left', w: 70, right: true, get: r => r.hasBudget ? signed(r.left) : '-', red: r => r.left < -0.5 }, Num('Special', 70, 'special'), Num('From funds', 70, 'fromFunds'), Num('All', 70, 'all')],
+    shown, ['Total', R.hasBudget ? fmt(R.budget) : '-', fmt(R.spent), R.hasBudget ? signed(R.left) : '-', fmt(R.special), fmt(R.fromFunds), fmt(R.all)]);
+  }
+  if (R.rows.length > 1 && all) {
     title('Month by month');
     table([{ h: 'Month', w: CW - 6 * 70, get: r => `${r.name} ${r.m.slice(0, 4)}${r.full ? '' : ' (part)'}` }, Num('Income', 70, 'earned'), { ...Num('Budget', 70, 'budget'), get: r => r.hasBudget ? fmt(r.budget) : '-' }, Num('Spent', 70, 'spent'),
       { h: 'Left', w: 70, right: true, get: r => r.hasBudget ? signed(r.left) : '-', red: r => r.left < -0.5 }, Num('Special', 70, 'special'), Num('From funds', 70, 'fromFunds')],
     R.rows.filter(r => r.earned || r.all || r.budget), ['Total', fmt(R.earned), R.hasBudget ? fmt(R.budget) : '-', fmt(R.spent), R.hasBudget ? signed(R.left) : '-', fmt(R.special), fmt(R.fromFunds)]);
   }
-  if (R.single && R.plan.length) {
+  if (R.single && R.plan.length && (all || part === 'funds')) {
     title('Budget plan', `${money(R.base)} divided into these lines.`);
     table([{ h: 'Budget line', w: CW - 300, get: r => r.category, dot: r => r.color }, { h: 'Share', w: 60, right: true, get: r => `${r.percent}%` }, Num('Amount', 90, 'amount'), { h: 'Kept in', w: 90, get: r => r.account || '-' }, { h: 'Set aside', w: 60, get: r => r.moved ? 'Yes' : '-' }],
       R.plan, ['Total', `${Math.round(R.plan.reduce((t, r) => t + r.percent, 0) * 100) / 100}%`, fmt(R.plan.reduce((t, r) => t + r.amount, 0)), '', '']);
   }
+  if (want('income')) {
   title('Income by source');
   if (R.sources.length) table([{ h: 'Source', w: CW - 240, get: r => r.name }, Num('Amount', 90, 'amount'), { h: 'Share', w: 60, right: true, get: r => pct(r.share) }, Num('Payments', 90, 'n')], R.sources, ['Total', fmt(R.earned), '100%', fmt(R.inc.length)]);
   else empty('No income in this period.');
+  }
+  if (want('expenses')) {
   title('Spending by category');
   if (R.cats.length) table([{ h: 'Category', w: CW - 300, get: r => r.name }, Num('Amount', 90, 'amount'), { h: 'Share', w: 60, right: true, get: r => pct(r.share) }, Num('Expenses', 60, 'n'), { h: 'Normally paid from', w: 90, get: r => r.from }],
     R.cats, ['Total', fmt(R.all), '100%', fmt(R.exp.length), '']);
   else empty('Nothing was spent in this period.');
   if (R.paidFrom.length) { title('Where the money came from'); table([{ h: 'Paid from', w: CW - 240, get: r => r.name, dot: r => r.color }, Num('Amount', 90, 'amount'), { h: 'Share', w: 60, right: true, get: r => pct(r.share) }, Num('Expenses', 90, 'n')], R.paidFrom, ['Total', fmt(R.all), '100%', fmt(R.exp.length)]); }
-  if (R.funds.length) {
+  }
+  if (R.funds.length && want('funds')) {
     title('Fund balances', R.fundsFrom === R.fundsTo ? `${R.fundsTo}. "From before" is what was there before this month.` : `${R.fundsFrom} to ${R.fundsTo}. "From before" is what was there before.`);
     table([{ h: 'Fund', w: CW - 360, get: r => r.name, dot: r => r.color }, { ...Num('From before', 75, 'before'), get: r => signed(r.before) }, Num('Added', 70, 'added'), { h: 'Moved', w: 70, right: true, get: r => Math.round(r.moved) ? (r.moved > 0 ? '+' : '') + signed(r.moved) : '-' }, Num('Spent', 70, 'spent'), { h: 'Balance', w: 75, right: true, get: r => signed(r.balance), red: r => r.balance < -0.5 }], R.funds);
   }
-  if (R.transfers.length) {
+  if (R.transfers.length && want('funds')) {
     title('Moved between funds');
     table([{ h: 'Date', w: 82, get: r => dayName(r.date) }, { h: 'From', w: 110, get: r => r.from, dot: r => R.color(r.from) }, { h: 'To', w: 110, get: r => r.to, dot: r => R.color(r.to) }, { h: 'Note', w: CW - 82 - 220 - 80, get: r => r.note }, Num('Amount', 80, 'amount')], R.transfers, ['Total', '', '', '', fmt(sum(R.transfers))]);
   }
   const date = r => dayName(r.date, R.kind === 'month' ? { weekday: 'short', day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
+  if (want('income')) {
   title('Income payments');
   if (R.inc.length) table([{ h: 'Date', w: 90, get: date }, { h: 'Source', w: 120, get: r => r.source }, { h: 'Note', w: CW - 300, get: r => r.note }, Num('Amount', 90, 'amount')], R.inc, ['Total', '', '', fmt(R.earned)]);
   else empty('No payments in this period.');
+  }
+  if (want('expenses')) {
   title('Expenses');
   if (R.exp.length) table([{ h: 'Date', w: 82, get: date }, { h: 'Category', w: 95, get: r => r.category }, { h: 'Note', w: CW - 82 - 95 - 115 - 75, get: r => r.note + (r.special ? (r.note ? ' (special event)' : 'Special event') : '') }, { h: 'Paid from', w: 115, get: r => r.from || 'No budget line' }, Num('Amount', 75, 'amount')],
     R.exp, ['Total', '', '', '', fmt(R.all)]);
   else empty('No expenses in this period.');
-  pages.forEach((o, i) => { ops = o; text(`Finance Hub  |  ${R.title}`, X, H - 24, 8, GREY); text(`Page ${i + 1} of ${pages.length}`, X, H - 24, 8, GREY, false, 'right', CW); });
+  }
+  pages.forEach((o, i) => { ops = o; text(`Finance Hub  |  ${R.title}${label}`, X, H - 24, 8, GREY); text(`Page ${i + 1} of ${pages.length}`, X, H - 24, 8, GREY, false, 'right', CW); });
 
   // Writes the file: catalog, page tree, two fonts, then each page with its content.
   const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'], kids = [];
@@ -286,32 +311,44 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleShe
 <xf numFmtId="164" fontId="5" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment horizontal="left"/></xf><xf numFmtId="167" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
 export function xlsx(store, p, made = new Date()) {
-  const R = model(store, p), S = [], merges = [], line = (...c) => S.push(c), gap = () => S.push([]), head = (...t) => line(...t.map(x => [x, 'head']));
+  const { part, all, want, label } = parts(p), R = model(store, p), S = [], merges = [], line = (...c) => S.push(c), gap = () => S.push([]), head = (...t) => line(...t.map(x => [x, 'head']));
   const band = t => { line(...Array.from({ length: 7 }, (_, i) => [i ? '' : t, 'band'])); merges.push(`A${S.length}:G${S.length}`); };
   const total = (...v) => line(['Total', 'total'], ...v.map(x => typeof x === 'number' ? [x, 'totalNum'] : [x, 'total']));
-  line(['Finance Hub', 'title']); line([`${R.name}: ${R.title}. Made on ${dayName(isoDate(made))}.`, 'note']); gap();
-  head('Income', 'All spending', R.hasBudget ? 'Left to spend' : 'Spent from monthly budget', 'Paid from funds', 'Special events');
-  line([R.earned, 'big'], [R.all, 'big'], [R.hasBudget ? R.left : R.spent, 'big'], [R.fromFunds, 'big'], [R.special, 'big']);
-  if (R.partial && R.kind === 'custom') line(['Monthly budget and "left to spend" count only months fully inside these dates. Fund balances count whole months.', 'note']);
+  line(['Finance Hub', 'title']); line([`${R.name}: ${R.title}${label.replace('  |  ', ', ')}. Made on ${dayName(isoDate(made))}.`, 'note']); gap();
+  const sumOf = (l, k) => l.reduce((t, f) => t + (f[k] || 0), 0), box = {
+    all: [['Income', R.earned], ['All spending', R.all], [R.hasBudget ? 'Left to spend' : 'Spent from monthly budget', R.hasBudget ? R.left : R.spent], ['Paid from funds', R.fromFunds], ['Special events', R.special]],
+    income: [['Income', R.earned], ['Payments', R.inc.length], ['Sources', R.sources.length]],
+    expenses: [['All spending', R.all], [R.hasBudget ? 'Left to spend' : 'Spent from monthly budget', R.hasBudget ? R.left : R.spent], ['Paid from funds', R.fromFunds], ['Special events', R.special]],
+    funds: [['Balance now', sumOf(R.funds, 'balance')], ['Added', sumOf(R.funds, 'added')], ['Moved between funds', sumOf(R.transfers, 'amount')], ['Spent from funds', sumOf(R.funds, 'spent')]],
+  }[part];
+  head(...box.map(b => b[0]));
+  line(...box.map(b => [b[1], 'big']));
+  if (R.partial && R.kind === 'custom' && part !== 'income') line(['Monthly budget and "left to spend" count only months fully inside these dates. Fund balances count whole months.', 'note']);
   gap();
-  if (R.rows.length > 1) {
+  if (R.rows.length > 1 && part === 'income') { band('Month by month'); head('Month', 'Payments', 'Income'); for (const r of R.rows) if (r.earned) line(`${r.name} ${r.m.slice(0, 4)}${r.full ? '' : ' (part)'}`, [r.inc.length, 'num'], [r.earned, 'num']); total(R.inc.length, R.earned); gap(); }
+  if (R.rows.length > 1 && part === 'expenses') { band('Month by month'); head('Month', 'Monthly budget', 'Spent from it', 'Left to spend', 'Special events', 'Paid from funds', 'All spending'); for (const r of R.rows) if (r.all || r.budget) line(`${r.name} ${r.m.slice(0, 4)}${r.full ? '' : ' (part)'}`, [r.budget, 'num'], [r.spent, 'num'], [r.left, 'num'], [r.special, 'num'], [r.fromFunds, 'num'], [r.all, 'num']); total(R.budget, R.spent, R.left, R.special, R.fromFunds, R.all); gap(); }
+  if (R.rows.length > 1 && all) {
     band('Month by month'); head('Month', 'Income', 'Monthly budget', 'Spent from it', 'Left to spend', 'Special events', 'Paid from funds', 'All spending');
     for (const r of R.rows) if (r.earned || r.all || r.budget) line(`${r.name} ${r.m.slice(0, 4)}${r.full ? '' : ' (part)'}`, [r.earned, 'num'], [r.budget, 'num'], [r.spent, 'num'], [r.left, 'num'], [r.special, 'num'], [r.fromFunds, 'num'], [r.all, 'num']);
     total(R.earned, R.budget, R.spent, R.left, R.special, R.fromFunds, R.all); gap();
   }
-  if (R.single && R.plan.length) {
+  if (R.single && R.plan.length && (all || part === 'funds')) {
     band(`Budget plan (${fmt(R.base)})`); head('Budget line', 'Share', 'Amount', 'Kept in', 'Set aside');
     for (const r of R.plan) line(r.category, [r.percent, 'rate'], [r.amount, 'num'], r.account, r.moved ? 'Yes' : '');
     total([R.plan.reduce((t, r) => t + r.percent, 0), 'rate'], R.plan.reduce((t, r) => t + r.amount, 0), '', ''); gap();
   }
+  if (want('income')) {
   band('Income by source'); head('Source', 'Amount', 'Share', 'Payments');
   for (const s of R.sources) line(s.name, [s.amount, 'num'], [s.share, 'pct'], [s.n, 'num']);
   total(R.earned, '', R.inc.length); gap();
+  }
+  if (want('expenses')) {
   band('Spending by category'); head('Category', 'Amount', 'Share', 'Expenses', 'Normally paid from');
   for (const c of R.cats) line(c.name, [c.amount, 'num'], [c.share, 'pct'], [c.n, 'num'], c.from);
   total(R.all, '', R.exp.length, ''); gap();
   if (R.paidFrom.length) { band('Where the money came from'); head('Paid from', 'Amount', 'Share', 'Expenses'); for (const c of R.paidFrom) line(c.name, [c.amount, 'num'], [c.share, 'pct'], [c.n, 'num']); total(R.all, '', R.exp.length); gap(); }
-  if (R.funds.length) { band(`Fund balances (${R.fundsFrom === R.fundsTo ? R.fundsTo : `${R.fundsFrom} to ${R.fundsTo}`})`); head('Fund', 'From before', 'Added', 'Moved', 'Spent', 'Balance'); for (const f of R.funds) line(f.name, [f.before, 'num'], [f.added, 'num'], [f.moved, 'num'], [f.spent, 'num'], [f.balance, 'num']); gap(); }
+  }
+  if (R.funds.length && want('funds')) { band(`Fund balances (${R.fundsFrom === R.fundsTo ? R.fundsTo : `${R.fundsFrom} to ${R.fundsTo}`})`); head('Fund', 'From before', 'Added', 'Moved', 'Spent', 'Balance'); for (const f of R.funds) line(f.name, [f.before, 'num'], [f.added, 'num'], [f.moved, 'num'], [f.spent, 'num'], [f.balance, 'num']); gap(); }
   const list = (heads, rows, amountCol) => {
     const T = [heads.map(t => [t, 'head']), ...rows], end = T.length;
     T.push(heads.map((_, i) => i === 0 ? ['Total', 'total'] : i === amountCol ? [`=SUM(${ref(i, 2)}:${ref(i, Math.max(2, end))})`, 'totalNum'] : ['', 'total']));
@@ -320,11 +357,14 @@ export function xlsx(store, p, made = new Date()) {
   const [I, ie] = list(['Date', 'Source', 'Amount', 'Note'], R.inc.map(r => [[serial(r.date), 'date'], r.source, [r.amount, 'num'], r.note]), 2);
   const [E, ee] = list(['Date', 'Category', 'Amount', 'Paid from', 'Special event', 'Note'], R.exp.map(r => [[serial(r.date), 'date'], r.category, [r.amount, 'num'], r.from || 'No budget line', r.special ? 'Yes' : '', r.note]), 2);
   const [TR, te] = list(['Date', 'From', 'To', 'Amount', 'Note'], R.transfers.map(r => [[serial(r.date), 'date'], r.from, r.to, [r.amount, 'num'], r.note]), 3);
-  const sheets = [['Summary', sheetXml(S, [30, 16, 16, 16, 16, 16, 16, 16], { merges })], ['Income', sheetXml(I, [18, 22, 14, 40], { freeze: true, filter: `A1:D${ie}` })], ['Expenses', sheetXml(E, [18, 22, 14, 24, 14, 40], { freeze: true, filter: `A1:F${ee}` })], ['Transfers', sheetXml(TR, [18, 22, 22, 14, 40], { freeze: true, filter: `A1:E${te}` })]];
+  const sheets = [['Summary', sheetXml(S, [30, 16, 16, 16, 16, 16, 16, 16], { merges })],
+    ...(want('income') ? [['Income', sheetXml(I, [18, 22, 14, 40], { freeze: true, filter: `A1:D${ie}` }), `$A$1:$D$${ie}`]] : []),
+    ...(want('expenses') ? [['Expenses', sheetXml(E, [18, 22, 14, 24, 14, 40], { freeze: true, filter: `A1:F${ee}` }), `$A$1:$F$${ee}`]] : []),
+    ...(want('funds') ? [['Transfers', sheetXml(TR, [18, 22, 22, 14, 40], { freeze: true, filter: `A1:E${te}` }), `$A$1:$E$${te}`]] : [])];
   const files = [
     ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`],
     ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
-    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map(([n], i) => `<sheet name="${n}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">Income!$A$1:$D$${ie}</definedName><definedName name="_xlnm._FilterDatabase" localSheetId="2" hidden="1">Expenses!$A$1:$F$${ee}</definedName><definedName name="_xlnm._FilterDatabase" localSheetId="3" hidden="1">Transfers!$A$1:$E$${te}</definedName></definedNames></workbook>`],
+    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map(([n], i) => `<sheet name="${n}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>${sheets.length > 1 ? `<definedNames>${sheets.slice(1).map(([n, , r], i) => `<definedName name="_xlnm._FilterDatabase" localSheetId="${i + 1}" hidden="1">${n}!${r}</definedName>`).join('')}</definedNames>` : ''}</workbook>`],
     ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
     ['xl/styles.xml', STYLES.replace(/\n/g, '')],
     ...sheets.map(([, x], i) => [`xl/worksheets/sheet${i + 1}.xml`, x]),

@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 import { Store, Google, sync, queueAll, readBackup, restore, parseAmount, isoDate, shiftMonth, planId, by, uid } from './store.js';
 import { HELP } from './help.js';
-import { design, pdf, xlsx, period, monthName } from './report.js';
+import { design, pdf, xlsx, period, monthName, PARTS } from './report.js';
 
 const $ = s => document.querySelector(s), LS = localStorage;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -390,6 +390,7 @@ function exportDialog() {
 <div class="pick" data-for="month"><label>Month<select name="m">${months.map(m => `<option value="${m}" ${m === (month <= now ? month : now) ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></label></div>
 <div class="pick" data-for="year"><label>Year<select name="y">${years.map(y => `<option ${y === month.slice(0, 4) ? 'selected' : ''}>${y}</option>`).join('')}</select></label></div>
 <div class="pick dates" data-for="custom"><div><span class="lab">From</span>${dateField('from', start, 'From')}</div><div><span class="lab">To</span>${dateField('to', end, 'To')}</div></div>
+<label class="part">What to include<select name="part">${Object.entries(PARTS).map(([k, t]) => `<option value="${k}" ${k === (LS.getItem('hisaab:part') || 'all') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
 <p class="err" role="alert"></p><div class="acts"><button type="button" class="btn alt" data-do="close">Cancel</button><button class="btn alt" name="as" value="xlsx">Excel</button><button class="btn" name="as" value="pdf">PDF</button></div>`, f => {
     const kind = f.get('kind'), as = f.get('as') || 'pdf';
     let p;
@@ -401,7 +402,8 @@ function exportDialog() {
       if (from > to) return 'The first date must come before the second.';
       p = period('custom', { from, to });
     }
-    const name = `Finance Hub - ${kind === 'custom' ? `${p.from} to ${p.to}` : p.title}.${as}`;
+    p.part = f.get('part') || 'all'; LS.setItem('hisaab:part', p.part);
+    const name = `Finance Hub - ${p.part === 'all' ? '' : PARTS[p.part].replace(' only', '') + ' - '}${kind === 'custom' ? `${p.from} to ${p.to}` : p.title}.${as}`;
     const bytes = as === 'pdf' ? pdf(store, p) : xlsx(store, p);
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: as === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);

@@ -209,3 +209,4 @@ dialog .sums{flex-wrap:wrap;gap:10px 30px}dialog .sums b{font-size:22px}
 .moved{font-size:14px;margin-top:4px}.moved.in{color:var(--ok)}.moved.out{color:var(--over)}.moved small{display:block;color:var(--mute);font-size:12.5px}
 @media(max-width:420px){.fromto{grid-template-columns:1fr}.fromto .swap{justify-self:center;transform:rotate(90deg)}}
 .hmonth{display:flex;justify-content:space-between;gap:10px}
+.part{margin-top:6px}
