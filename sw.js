@@ -1,6 +1,6 @@
 // Network first so updates arrive at once; the cached copy is used offline.
-const C = 'hisaab-5';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'help.js', 'config.js', 'manifest.webmanifest', 'icons/192.png', 'icons/512.png'];
+const C = 'hisaab-6';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'report.js', 'help.js', 'config.js', 'manifest.webmanifest', 'icons/192.png', 'icons/512.png'];
 const full = p => new URL(p, self.location).href;
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('hisaab-') && n !== C).map(n => caches.delete(n)))).then(() => self.clients.claim())));

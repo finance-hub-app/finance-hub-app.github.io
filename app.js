@@ -1,6 +1,7 @@
 import { CONFIG } from './config.js';
 import { Store, Google, sync, queueAll, readBackup, restore, parseAmount, isoDate, shiftMonth, planId, by, uid } from './store.js';
 import { HELP } from './help.js';
+import { design, pdf, xlsx, period, monthName } from './report.js';
 
 const $ = s => document.querySelector(s), LS = localStorage;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -62,7 +63,9 @@ async function runSync() {
   busy = true; paintStatus();
   const s = store;
   try {
-    const { bad } = await sync(s, new Google(token().t, CONFIG));
+    const g = new Google(token().t, CONFIG), { bad } = await sync(s, g);
+    // The sheet's colours and report tabs. A failure here never stops or undoes the sync.
+    try { await design(s, g); } catch (e) { console.warn('Sheet design was not updated:', e.message); }
     status = ''; statusErr = bad ? `${bad} row${bad > 1 ? 's' : ''} in your Google Sheet could not be read (check the date and amount). They were left untouched.` : '';
   } catch (e) {
     if (e.status === 401) LS.removeItem('hisaab:token');
@@ -101,7 +104,7 @@ function byDay(kind, rows) {
 }
 const PATHS = {
   home: 'M3 11l9-8 9 8M5.5 9.5V20h13V9.5M10 20v-6h4v6', income: 'M12 3v13M6.5 11l5.5 5.5 5.5-5.5M4 21h16', budget: 'M12 3a9 9 0 1 0 9 9h-9zM16 3.5A9 9 0 0 1 20.5 8H16z',
-  expenses: 'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6M9 12h6', year: 'M4 21h16M6.5 17v-6M12 17V5M17.5 17v-9', down: 'M6 9.5l6 6 6-6', info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v5.5M12 7.5v.01', report: 'M6 3h9l4 4v14H6zM14.5 3v4.5H19M9.5 12h6M9.5 16h6', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', plus: 'M12 5v14M5 12h14', check: 'M5 12.5l4.5 4.5L19 7.5',
+  expenses: 'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6M9 12h6', year: 'M4 21h16M6.5 17v-6M12 17V5M17.5 17v-9', down: 'M6 9.5l6 6 6-6', info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v5.5M12 7.5v.01', report: 'M6 3h9l4 4v14H6zM14.5 3v4.5H19M9.5 12h6M9.5 16h6', download: 'M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', plus: 'M12 5v14M5 12h14', check: 'M5 12.5l4.5 4.5L19 7.5',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
 const tip = k => `<button type="button" class="info" data-do="help" data-v="${k}" aria-label="About: ${esc(HELP(store.spendFrom)[k][0])}" title="What is this?">${icon('info')}</button>`;
@@ -203,7 +206,7 @@ function render() {
   const yr = page === 'year', step = yr ? 12 : 1, cur = yr ? month.slice(0, 4) === thisMonth().slice(0, 4) : month === thisMonth();
   const kind = page === 'income' ? 'Income' : 'Expenses';
   $('#app').innerHTML = `<nav aria-label="Pages"><div class="name">Finance Hub</div>${Object.entries(PAGES).map(([k, v]) => `<button data-go="${k}" ${k === page ? 'aria-current="page"' : ''}>${icon(k)}${v}</button>`).join('')}<button class="quick" data-do="add" data-kind="Expenses">${icon('plus')}Add expense</button></nav>
-<main><header><div class="month"><button class="ib" data-do="shift" data-v="${-step}" aria-label="Previous ${yr ? 'year' : 'month'}">‹</button><h1>${yr ? month.slice(0, 4) : mName(month)}</h1><button class="ib" data-do="shift" data-v="${step}" aria-label="Next ${yr ? 'year' : 'month'}">›</button></div>${cur ? '' : `<button class="chip now" data-do="today">${yr ? 'This year' : 'This month'}</button>`}<button id="status" data-do="status"></button><button class="ib gear" data-do="settings" aria-label="Settings" title="Settings">${icon('gear')}</button></header>
+<main><header><div class="month"><button class="ib" data-do="shift" data-v="${-step}" aria-label="Previous ${yr ? 'year' : 'month'}">‹</button><h1>${yr ? month.slice(0, 4) : mName(month)}</h1><button class="ib" data-do="shift" data-v="${step}" aria-label="Next ${yr ? 'year' : 'month'}">›</button></div>${cur ? '' : `<button class="chip now" data-do="today">${yr ? 'This year' : 'This month'}</button>`}<button id="status" data-do="status"></button><button class="ib gear" data-do="export" aria-label="Download a report" title="Download a report">${icon('download')}</button><button class="ib gear" data-do="settings" aria-label="Settings" title="Settings">${icon('gear')}</button></header>
 ${signedIn() ? '' : '<div class="note"><span>Sign in with Google to save to your own Google Sheet and see it on your phone and PC.</span><button class="btn" data-do="signin">Sign in with Google</button></div>'}${statusErr ? `<div class="note"><span>${esc(statusErr)}</span>${status === 'missing' ? '<button class="btn" data-do="recreate">Create a new sheet</button>' : ''}</div>` : ''}
 ${views[page](store.month(month))}</main>${page === 'home' ? `<button class="btn fab" data-do="add" data-kind="${kind}">${icon('plus')}Expense</button>` : ''}`;
   paintStatus();
@@ -213,7 +216,7 @@ ${views[page](store.month(month))}</main>${page === 'home' ? `<button class="btn
 function open(html, onSubmit, wide) {
   const d = $('#dlg'); d.className = wide ? 'wide' : '';
   d.innerHTML = `<form novalidate>${html}</form>`;
-  d.querySelector('form').onsubmit = e => { e.preventDefault(); const err = onSubmit?.(new FormData(e.target)); if (err) d.querySelector('.err').textContent = err; else d.close(); };
+  d.querySelector('form').onsubmit = e => { e.preventDefault(); const err = onSubmit?.(new FormData(e.target, e.submitter)); if (err) d.querySelector('.err').textContent = err; else d.close(); };
   if (!d.open) { d.showModal(); d.scrollTop = 0; }
 }
 const acts = (label, left = '') => `<p class="err" role="alert"></p><div class="acts">${left ? `<span class="left">${left}</span>` : ''}<button type="button" class="btn alt" data-do="close">Cancel</button><button class="btn">${label}</button></div>`;
@@ -292,6 +295,37 @@ ${rows.length ? `<div class="rhead rgrid"><span>Month</span><span>Added</span><s
 ${rows.map(r => `<div class="rmonth"><div class="rgrid"><strong>${mName(r.month, { month: 'long' })}</strong><span class="ok">${amt(r.added, '+ ')}</span><span>${amt(r.spent, '- ')}</span><strong class="${cls(r.balance)}">${fmt(r.balance)}</strong></div>${Math.round(r.waiting) ? `<p class="mute">${fmt(r.waiting)} budgeted, not set aside yet</p>` : ''}</div>`).join('')}
 ${Math.round(left) ? `<p class="carry">${left < 0 ? `The ${fmt(-left)} overspent` : `The ${fmt(left)} left`} ${y < now ? 'carried' : 'carries'} over into ${y + 1}.</p>` : ''}
 <div class="acts"><button type="button" class="btn" data-do="close">Close</button></div>`, null, true);
+}
+// A PDF or Excel file for one month, one year or any dates.
+function exportDialog() {
+  const today = isoDate(new Date()), now = today.slice(0, 7), used = [...store.data.Income, ...store.data.Expenses, ...store.data.Budgets].map(r => r.month).filter(m => m <= now);
+  const months = [...new Set([now, month <= now ? month : now, ...used])].sort().reverse(), years = [...new Set(months.map(m => m.slice(0, 4)))];
+  const end = month === now ? today : month < now ? isoDate(new Date(+month.slice(0, 4), +month.slice(5, 7), 0)) : today, start = (month <= now ? month : now) + '-01';
+  const radio = (v, t, s, on) => `<label><input type="radio" name="kind" value="${v}" ${on ? 'checked' : ''}><span>${t}<small>${s}</small></span></label>`;
+  open(`<h2>Download a report${tip('export')}</h2>
+<fieldset class="choice"><legend>Which period?</legend>${radio('month', 'One month', 'Budget plan, income, spending and funds.', page !== 'year')}${radio('year', 'One year', 'Month by month, with totals.', page === 'year')}${radio('custom', 'Choose dates', 'From any day to any day.')}</fieldset>
+<div class="pick" data-for="month"><label>Month<select name="m">${months.map(m => `<option value="${m}" ${m === (month <= now ? month : now) ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></label></div>
+<div class="pick" data-for="year"><label>Year<select name="y">${years.map(y => `<option ${y === month.slice(0, 4) ? 'selected' : ''}>${y}</option>`).join('')}</select></label></div>
+<div class="pick dates" data-for="custom"><label>From<input type="date" name="from" value="${start}"></label><label>To<input type="date" name="to" value="${end}"></label></div>
+<p class="err" role="alert"></p><div class="acts"><button type="button" class="btn alt" data-do="close">Cancel</button><button class="btn alt" name="as" value="xlsx">Excel</button><button class="btn" name="as" value="pdf">PDF</button></div>`, f => {
+    const kind = f.get('kind'), as = f.get('as') || 'pdf';
+    let p;
+    if (kind === 'month') p = period('month', f.get('m'));
+    else if (kind === 'year') p = period('year', f.get('y'));
+    else {
+      const from = f.get('from'), to = f.get('to');
+      if (!/^\d{4}-\d\d-\d\d$/.test(from) || !/^\d{4}-\d\d-\d\d$/.test(to)) return 'Choose both dates.';
+      if (from > to) return 'The first date must come before the second.';
+      p = period('custom', { from, to });
+    }
+    const name = `Finance Hub - ${kind === 'custom' ? `${p.from} to ${p.to}` : p.title}.${as}`;
+    const bytes = as === 'pdf' ? pdf(store, p) : xlsx(store, p);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: as === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    toast(`${as === 'pdf' ? 'PDF' : 'Excel file'} downloaded`);
+  });
+  const form = $('#dlg form'), show = () => form.querySelectorAll('.pick').forEach(d => { d.hidden = d.dataset.for !== form.kind.value; });
+  form.addEventListener('change', show); show();
 }
 function settingsDialog() {
   const block = (k, title) => `<div class="set"><h3>${title}${tip('setsources')}</h3><div class="chips">${store.list(k).map(n => `<button type="button" class="chip" data-do="unlist" data-k="${k}" data-v="${esc(n)}" aria-label="Remove ${esc(n)}">${esc(n)} ×</button>`).join('')}</div><div class="add"><input id="new-${k}" aria-label="New name" placeholder="Add new" maxlength="40"><button type="button" class="btn alt" data-do="enlist" data-k="${k}">Add</button></div></div>`;
@@ -392,7 +426,7 @@ const act = {
     store.set('income:' + month, a); change(store.planOps(month));
   }),
   'base-auto': () => { store.set('income:' + month, ''); change([]); },
-  settings: settingsDialog, close: () => $('#dlg').close(), signin: () => signIn('choose'), signout: signOut,
+  export: exportDialog, settings: settingsDialog, close: () => $('#dlg').close(), signin: () => signIn('choose'), signout: signOut,
   status: () => !signedIn() ? signIn('choose') : !ready() ? signIn('hint') : runSync(),
   recreate: () => { store.load(); store.p.sheetId = ''; store.save(); queueAll(store); status = statusErr = ''; runSync(); },
   enlist: d => {

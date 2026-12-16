@@ -188,3 +188,6 @@ dialog .sums{flex-wrap:wrap;gap:10px 30px}dialog .sums b{font-size:22px}
 .rtotal ul{padding-left:18px}.choice label{display:flex;gap:11px;align-items:flex-start;color:var(--ink);font-size:16px;padding:10px 0;margin:0}.choice input{width:20px;min-height:20px;height:20px;margin:2px 0 0;flex:none}.choice small{display:block;color:var(--mute);font-size:14px}
 
 #frombox{margin:-4px 0 12px 30px}
+.pick{margin:4px 0 6px}.pick[hidden]{display:none}.dates{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dates>label{min-width:0}.dates input{min-width:0;padding-inline:8px}
+@media(max-width:420px){header .ib{width:36px}.month h1{min-width:7.6em}}
