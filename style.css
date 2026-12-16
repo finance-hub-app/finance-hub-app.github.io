@@ -202,3 +202,10 @@ dialog .sums{flex-wrap:wrap;gap:10px 30px}dialog .sums b{font-size:22px}
 .calgrid i{position:absolute;bottom:4px;width:4px;height:4px;border-radius:50%;background:currentColor;opacity:.6}
 .calfoot{display:flex;justify-content:flex-end;margin-top:6px}
 @media(max-width:420px){.when{flex-wrap:wrap}.when .datebtn{flex-basis:100%}}
+.dhead{display:flex;align-items:center;justify-content:space-between;gap:10px}.dhead .ib{display:grid;place-items:center;flex:none}.dhead .chip{flex:none}
+.chip.ic{display:inline-flex;align-items:center;gap:6px}.chip.ic svg{width:17px;height:17px}
+.fromto{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:end}.fromto label{min-width:0}.fromto .swap{display:grid;place-items:center;margin-bottom:1px}
+.arrow{color:var(--mute);margin:0 3px}
+.moved{font-size:14px;margin-top:4px}.moved.in{color:var(--ok)}.moved.out{color:var(--over)}.moved small{display:block;color:var(--mute);font-size:12.5px}
+@media(max-width:420px){.fromto{grid-template-columns:1fr}.fromto .swap{justify-self:center;transform:rotate(90deg)}}
+.hmonth{display:flex;justify-content:space-between;gap:10px}

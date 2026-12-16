@@ -4,6 +4,7 @@ export const TABLES = {
   Expenses: { heads: ['Date', 'Month', 'Category', 'Amount', 'Note', 'Special', 'ID'], keys: ['date', 'month', 'category', 'amount', 'note', 'special', 'id'] },
   Budgets: { heads: ['Month', 'Category', 'Percent', 'Account', 'Moved', 'ID'], keys: ['month', 'category', 'percent', 'account', 'moved', 'id'] },
   Settings: { heads: ['Key', 'Value'], keys: ['id', 'value'] },
+  Transfers: { heads: ['Date', 'Month', 'From', 'To', 'Amount', 'Note', 'ID'], keys: ['date', 'month', 'from', 'to', 'amount', 'note', 'id'] },
 };
 const NAMES = Object.keys(TABLES);
 // What a new account starts with. The first sync copies it into that account's Settings tab,
@@ -44,10 +45,10 @@ export function parseDate(v) {
 /* ---------- local profiles (one per Google account, plus "local") ---------- */
 const LS = globalThis.localStorage;
 const P = 'hisaab:p:';
-const blank = email => ({ email, sheetId: '', data: { Income: [], Expenses: [], Budgets: [], Settings: [] }, queue: {}, lastSync: 0 });
+const blank = email => ({ email, sheetId: '', data: Object.fromEntries(NAMES.map(t => [t, []])), queue: {}, lastSync: 0 });
 export class Store {
   constructor(email) { this.email = email || 'local'; this.load(); }
-  load() { const raw = LS.getItem(P + this.email); this.p = raw ? JSON.parse(raw) : blank(this.email); }
+  load() { const raw = LS.getItem(P + this.email); this.p = raw ? JSON.parse(raw) : blank(this.email); for (const t of NAMES) this.p.data[t] ||= []; }
   save() { LS.setItem(P + this.email, JSON.stringify(this.p)); }
   get data() { return this.p.data; }
   get pending() { return Object.keys(this.p.queue).length; }
@@ -83,7 +84,11 @@ export class Store {
   // One budget line month by month, oldest first, with the balance carried from month to month and year to year.
   // A fund's money counts once it is marked as set aside. The monthly line counts as soon as there is income, like "Left to spend".
   ledger(name) {
-    const main = name === this.spendFrom, out = {}, months = new Set();
+    const main = name === this.spendFrom, out = {}, months = new Set(), tin = {}, tout = {};
+    for (const r of this.data.Transfers) {
+      if (r.to === name) { tin[r.month] = (tin[r.month] || 0) + r.amount; months.add(r.month); }
+      if (r.from === name) { tout[r.month] = (tout[r.month] || 0) + r.amount; months.add(r.month); }
+    }
     for (const r of this.data.Expenses) if (this.paidFrom(r) === name) { out[r.month] = (out[r.month] || 0) + r.amount; months.add(r.month); }
     for (const r of this.data.Budgets) if (main || r.category === name) months.add(r.month);
     if (main) {
@@ -94,17 +99,17 @@ export class Store {
     return [...months].sort().map(month => {
       const l = (main ? this.plan(month).rows : this.data.Budgets.filter(r => r.month === month)).find(r => r.category === name);
       const due = l ? this.base(month) * l.percent / 100 : 0, counts = main || l?.moved;
-      const added = counts ? due : 0, spent = out[month] || 0;
-      balance += added - spent;
-      return { month, added, spent, balance, waiting: counts ? 0 : due };
-    }).filter(r => r.added || r.spent || r.waiting);
+      const added = counts ? due : 0, spent = out[month] || 0, moved = { in: tin[month] || 0, out: tout[month] || 0 };
+      balance += added - spent + moved.in - moved.out;
+      return { month, added, spent, balance, waiting: counts ? 0 : due, in: moved.in, out: moved.out };
+    }).filter(r => r.added || r.spent || r.waiting || r.in || r.out);
   }
   // Totals of every line for the months in [from, to].
   funds(to, from = '') {
-    const names = new Set([this.spendFrom, ...this.data.Budgets.map(r => r.category), ...this.data.Expenses.map(r => this.paidFrom(r)).filter(Boolean)]), res = {};
+    const names = new Set([this.spendFrom, ...this.data.Budgets.map(r => r.category), ...this.data.Expenses.map(r => this.paidFrom(r)).filter(Boolean), ...this.data.Transfers.flatMap(r => [r.from, r.to])]), res = {};
     for (const k of names) {
-      const rows = this.ledger(k).filter(r => r.month >= from && r.month <= to), sum = f => rows.reduce((t, r) => t + r[f], 0), added = sum('added'), spent = sum('spent');
-      if (added || spent) res[k] = { added, spent, balance: added - spent };
+      const rows = this.ledger(k).filter(r => r.month >= from && r.month <= to), sum = f => rows.reduce((t, r) => t + r[f], 0), added = sum('added'), spent = sum('spent'), tin = sum('in'), tout = sum('out');
+      if (added || spent || tin || tout) res[k] = { added, spent, in: tin, out: tout, balance: added - spent + tin - tout };
     }
     return res;
   }
@@ -126,11 +131,12 @@ export class Store {
     const base = this.base(m), plan = this.plan(m);
     const rows = plan.rows.map(r => ({ ...r, amount: base * r.percent / 100 }));
     const percent = Math.round(rows.reduce((t, r) => t + r.percent, 0) * 100) / 100;
-    const limit = rows.find(r => r.category === this.spendFrom)?.amount ?? 0;
+    const limit = rows.find(r => r.category === this.spendFrom)?.amount ?? 0, tr = this.data.Transfers.filter(r => r.month === m);
+    const moved = sum(tr.filter(r => r.to === this.spendFrom)) - sum(tr.filter(r => r.from === this.spendFrom)), budget = limit + moved;
     // Each expense counts once: in the monthly budget, from a fund, or as a special event taken from no line.
     const main = this.spendFrom, funded = exp.filter(r => this.paidFrom(r) && this.paidFrom(r) !== main);
     const normal = exp.filter(r => this.paidFrom(r) === main), spent = sum(normal);
-    return { m, inc, exp, earned, base, manual, plan: { ...plan, rows }, percent, limit, spent, left: limit - spent, special: sum(exp.filter(r => !this.paidFrom(r))), normal, funded, fromFunds: sum(funded), remark: this.setting('remark:' + m) };
+    return { m, inc, exp, earned, base, manual, plan: { ...plan, rows }, percent, limit, moved, budget, transfers: tr, spent, left: budget - spent, special: sum(exp.filter(r => !this.paidFrom(r))), normal, funded, fromFunds: sum(funded), remark: this.setting('remark:' + m) };
   }
 }
 export const planId = (m, c) => m + '|' + c;
@@ -207,6 +213,12 @@ function readRow(table, cells, seen) {
   if (Object.values(r).every(v => String(v).trim() === '')) return null;
   const str = k => { r[k] = String(r[k]).trim(); };
   if (table === 'Settings') { str('id'); str('value'); return r.id && !seen.has(r.id) ? r : { bad: !r.id }; }
+  if (table === 'Transfers') {
+    r.date = parseDate(r.date); r.amount = parseAmount(r.amount); r.month = r.date.slice(0, 7); ['from', 'to', 'note', 'id'].forEach(str);
+    if (!r.date || !(r.amount > 0) || !r.from || !r.to) return { bad: true };
+    if (!r.id || seen.has(r.id)) r.id = uid();
+    return r;
+  }
   if (table === 'Budgets') {
     if (typeof r.month === 'number') r.month = parseDate(r.month).slice(0, 7);
     ['month', 'category', 'account', 'moved'].forEach(str);
@@ -228,9 +240,9 @@ const cellsOf = (table, row) => TABLES[table].keys.map(k => row[k] ?? '');
 // Checks a backup file's text. Returns its usable rows, or null when it is not a Finance Hub backup.
 export function readBackup(text) {
   let j; try { j = JSON.parse(text); } catch { return null; }
-  if (!j || NAMES.some(t => !Array.isArray(j[t]))) return null;
+  if (!j || NAMES.some(t => t !== 'Transfers' && !Array.isArray(j[t]))) return null;
   const data = {}; let bad = 0;
-  for (const t of NAMES) {
+  for (const t of NAMES.filter(t => Array.isArray(j[t]))) {
     const seen = new Set(); data[t] = [];
     for (const row of j[t]) {
       const r = row && typeof row === 'object' ? readRow(t, cellsOf(t, row), seen) : { bad: true };
@@ -244,7 +256,7 @@ export function readBackup(text) {
 export function restore(store, data, replace) {
   store.load();
   const ops = [];
-  for (const t of NAMES) {
+  for (const t of NAMES.filter(t => data[t])) {
     const now = new Map(store.data[t].map(r => [r.id, r])), same = (a, b) => JSON.stringify(cellsOf(t, a)) === JSON.stringify(cellsOf(t, b));
     for (const row of data[t]) { const old = now.get(row.id); if (!old || !same(old, row)) ops.push({ op: 'put', table: t, row }); now.delete(row.id); }
     if (replace) for (const id of now.keys()) if (!(t === 'Settings' && id in STARTERS)) ops.push({ op: 'del', table: t, row: { id } });

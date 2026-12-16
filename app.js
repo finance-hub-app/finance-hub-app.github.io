@@ -104,13 +104,13 @@ function byDay(kind, rows) {
 }
 const PATHS = {
   home: 'M3 11l9-8 9 8M5.5 9.5V20h13V9.5M10 20v-6h4v6', income: 'M12 3v13M6.5 11l5.5 5.5 5.5-5.5M4 21h16', budget: 'M12 3a9 9 0 1 0 9 9h-9zM16 3.5A9 9 0 0 1 20.5 8H16z',
-  expenses: 'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6M9 12h6', year: 'M4 21h16M6.5 17v-6M12 17V5M17.5 17v-9', down: 'M6 9.5l6 6 6-6', info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v5.5M12 7.5v.01', report: 'M6 3h9l4 4v14H6zM14.5 3v4.5H19M9.5 12h6M9.5 16h6', download: 'M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', plus: 'M12 5v14M5 12h14', check: 'M5 12.5l4.5 4.5L19 7.5', cal: 'M4 6h16v14H4zM4 10.5h16M8 3.5V7M16 3.5V7', left: 'M14.5 5l-7 7 7 7', right: 'M9.5 5l7 7-7 7',
+  expenses: 'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6M9 12h6', year: 'M4 21h16M6.5 17v-6M12 17V5M17.5 17v-9', down: 'M6 9.5l6 6 6-6', info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v5.5M12 7.5v.01', report: 'M6 3h9l4 4v14H6zM14.5 3v4.5H19M9.5 12h6M9.5 16h6', download: 'M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', plus: 'M12 5v14M5 12h14', check: 'M5 12.5l4.5 4.5L19 7.5', transfer: 'M4 8.5h14.5M15 5l3.5 3.5L15 12M20 15.5H5.5M9 12l-3.5 3.5L9 19', history: 'M3.5 12a8.5 8.5 0 1 0 2.6-6.1M3.5 4.5v4h4M12 7.5V12l3 2', cal: 'M4 6h16v14H4zM4 10.5h16M8 3.5V7M16 3.5V7', left: 'M14.5 5l-7 7 7 7', right: 'M9.5 5l7 7-7 7',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
 const tip = k => `<button type="button" class="info" data-do="help" data-v="${k}" aria-label="About: ${esc(HELP(store.spendFrom)[k][0])}" title="What is this?">${icon('info')}</button>`;
 const bar = (v, max) => `<div class="bar"><i class="${v > max ? 'x' : ''}" style="width:${max > 0 ? Math.min(100, v / max * 100) : v > 0 ? 100 : 0}%"></i></div>`;
 const line = (label, amt, sub = '', cls = '') => `<div class="row"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><span class="amt ${cls}">${amt}</span></div>`;
-const diff = M => !M.base ? '<span class="mute">–</span>' : Math.round(M.spent) === Math.round(M.limit) ? 'On budget' : M.spent > M.limit ? `<span class="over">+ ${fmt(M.spent - M.limit)}</span>` : `<span class="ok">- ${fmt(M.limit - M.spent)}</span>`;
+const diff = M => !M.base ? '<span class="mute">–</span>' : Math.round(M.spent) === Math.round(M.budget) ? 'On budget' : M.spent > M.budget ? `<span class="over">+ ${fmt(M.spent - M.budget)}</span>` : `<span class="ok">- ${fmt(M.budget - M.spent)}</span>`;
 // Each budget line keeps one colour everywhere, in the order the lines were first used.
 function dot(name) {
   const names = [...new Set([...store.data.Budgets.map(r => r.category), ...store.plan(thisMonth()).rows.map(r => r.category)])], i = names.indexOf(name);
@@ -125,8 +125,8 @@ function ranked(sums, tone = '', sub = () => '') {
 function spendBar(M) {
   if (!M.base) return `<span class="mute">Spent so far${tip('left')}</span><b>${rs(M.spent)}</b><p class="mute">Add this month’s income and your spending limit appears here.</p>`;
   const [y, k] = M.m.split('-').map(Number), days = M.m === thisMonth() ? new Date(y, k, 0).getDate() - new Date().getDate() + 1 : 0;
-  return `<span class="mute">${M.left < 0 ? 'Over your monthly budget by' : 'Left to spend this month'}${tip('left')}</span><b class="${M.left < 0 ? 'over' : ''}">${rs(Math.abs(M.left))}</b>${bar(M.spent, M.limit)}
-<div class="ends"><span><strong>${fmt(M.spent)}</strong> spent</span><span><strong>${fmt(M.limit)}</strong> monthly budget</span></div>${days && M.left > 0 ? `<p class="pace">That is about <strong>${rs(M.left / days)} a day</strong> for the ${days > 1 ? `${days} days` : 'day'} left.</p>` : ''}`;
+  return `<span class="mute">${M.left < 0 ? 'Over your monthly budget by' : 'Left to spend this month'}${tip('left')}</span><b class="${M.left < 0 ? 'over' : ''}">${rs(Math.abs(M.left))}</b>${bar(M.spent, M.budget)}
+<div class="ends"><span><strong>${fmt(M.spent)}</strong> spent</span><span><strong>${fmt(M.budget)}</strong> monthly budget</span></div>${Math.round(M.moved) ? `<p class="mute small">Includes ${fmt(Math.abs(M.moved))} moved ${M.moved > 0 ? 'in from' : 'out to'} other funds.</p>` : ''}${days && M.left > 0 ? `<p class="pace">That is about <strong>${rs(M.left / days)} a day</strong> for the ${days > 1 ? `${days} days` : 'day'} left.</p>` : ''}`;
 }
 // Every fund over all months, whatever month is on screen.
 // A table that stays closed until asked for; the choice is remembered on this device.
@@ -136,7 +136,7 @@ function fundTiles(all = store.funds('9999-12'), start) {
   const names = new Set([...store.plan(thisMonth()).rows.map(r => r.category), ...Object.keys(all)]);
   return `<div class="funds">${[...names].map(k => {
     const f = all[k] || { added: 0, spent: 0, balance: 0 }, pair = (t, v) => `<div class="pair"><span>${t}</span><span>${fmt(v)}</span></div>`;
-    return `<div><div class="fhead"><span>${mark(k)}${esc(k)}</span><button class="rep" data-do="report" data-v="${esc(k)}" aria-label="${esc(k)} report" title="See report">${icon('report')}</button></div><b class="${f.balance < -.5 ? 'over' : ''}">${fmt(f.balance)}</b>${start && Math.round(f.start || 0) ? pair('From before', f.start) : ''}${pair('Added', f.added)}${pair('Spent', f.spent)}</div>`;
+    return `<div><div class="fhead"><span>${mark(k)}${esc(k)}</span><button class="rep" data-do="report" data-v="${esc(k)}" aria-label="${esc(k)} report" title="See report">${icon('report')}</button></div><b class="${f.balance < -.5 ? 'over' : ''}">${fmt(f.balance)}</b>${start && Math.round(f.start || 0) ? pair('From before', f.start) : ''}${pair('Added', f.added)}${Math.round(f.in || 0) ? pair('Moved in', f.in) : ''}${Math.round(f.out || 0) ? pair('Moved out', f.out) : ''}${pair('Spent', f.spent)}</div>`;
   }).join('')}</div>`;
 }
 const steps = M => `<section class="steps"><h2>Start ${mName(M.m, { month: 'long' })} in three steps${tip('steps')}</h2><ol>
@@ -168,9 +168,10 @@ const views = {
     return `<section class="hero"><span class="mute">${M.manual ? 'Amount to budget, set by you' : 'Amount to budget, from this month’s income'}${tip('amount')}</span><b>${rs(M.base)}</b>
 <div class="split" role="img" aria-label="How the budget is split">${M.plan.rows.filter(r => r.percent > 0).map(r => `<i style="flex:${r.percent};background:${dot(r.category)}" title="${esc(r.category)}: ${r.percent}%, ${rs(r.amount)}"></i>`).join('')}</div>${warn}
 <div class="chips"><button class="chip" data-do="plan">Edit the split</button><button class="chip" data-do="base">${M.manual ? 'Change amount' : 'Use a different amount'}</button>${M.manual ? `<button class="chip" data-do="base-auto">Use total income (${fmt(M.earned)})</button>` : ''}</div></section>
-<section><div class="head"><div><h2>${moved} of ${n} set aside${tip('aside')}</h2><p class="mute">Move the money first, then press Set aside.</p></div>${M.base && moved < n ? '<button class="chip" data-do="allmoved">Mark all</button>' : ''}</div>
+<section><div class="head"><div><h2>${moved} of ${n} set aside${tip('aside')}</h2><p class="mute">Move the money first, then press Set aside.</p></div><div class="chips">${M.base && moved < n ? '<button class="chip" data-do="allmoved">Mark all</button>' : ''}<button class="chip ic" data-do="transfer">${icon('transfer')}Transfer</button></div></div>
 ${M.plan.rows.map(r => `<div class="row plan"><span>${mark(r.category)}<span>${esc(r.category)}<small>${r.percent}%${r.account ? ' to ' + esc(r.account) : ''}</small></span></span><span class="amt">${fmt(r.amount)}</span><button class="aside" aria-pressed="${!!r.moved}" aria-label="${esc(r.category)}: set aside" data-do="moved" data-id="${esc(r.id)}" ${M.base || r.moved ? '' : 'disabled'}>${r.moved ? icon('check') + 'Done' : 'Set aside'}</button></div>`).join('')}
-${M.base ? '' : '<p class="mute" style="margin-top:10px">Add income first, so there is money to set aside.</p>'}</section>`;
+${M.base ? '' : '<p class="mute" style="margin-top:10px">Add income first, so there is money to set aside.</p>'}</section>
+${M.transfers.length ? `<section><div class="head"><h2>Moved between funds${tip('moved')}</h2><button class="chip" data-do="transfers">All transfers</button></div>${newest(M.transfers).map(transferRow).join('')}</section>` : ''}`;
   },
   expenses(M) {
     const cats = [...new Set([...store.list('categories'), ...M.exp.map(r => r.category)])], events = M.exp.filter(r => r.special);
@@ -189,7 +190,7 @@ ${M.fromFunds ? `<section><h2>Paid from funds${tip('fromfunds')}</h2>${Object.en
     const src = [...new Set([...store.list('sources'), ...Ms.flatMap(M => M.inc.map(r => r.source))])], cat = [...new Set([...store.list('categories').filter(c => store.fundOf(c) === store.spendFrom), ...Ms.flatMap(M => M.normal.map(r => r.category))])];
     const tot = f => Ms.reduce((t, M) => t + f(M), 0), c = n => `<td>${n ? fmt(n) : '<span class="mute">–</span>'}</td>`;
     const table = (heads, row, foot) => `<div class="scroll"><table><thead><tr><th>Month</th>${heads.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${Ms.map(M => `<tr><th scope="row"><button data-do="open" data-v="${M.m}">${mName(M.m, { month: 'long' })}</button></th>${row(M)}</tr>`).join('')}</tbody><tfoot><tr><th>Year total</th>${foot}</tr></tfoot></table></div>`;
-    const budget = M => M.base ? M.limit : 0, yb = tot(budget), ys = tot(M => M.spent), out = M => M.spent + M.special + M.fromFunds, top = Math.max(1, ...Ms.map(M => Math.max(M.earned, out(M))));
+    const budget = M => M.base ? M.budget : 0, yb = tot(budget), ys = tot(M => M.spent), out = M => M.spent + M.special + M.fromFunds, top = Math.max(1, ...Ms.map(M => Math.max(M.earned, out(M))));
     const funds = {};
     for (const [k, f] of Object.entries(all)) { const n = inYear[k] || { added: 0, spent: 0, balance: 0 }; funds[k] = { ...n, start: f.balance - n.balance, balance: f.balance }; }
     const col = (v, cls) => `<i class="${cls}" style="height:${v / top * 100}%"></i>`;
@@ -198,7 +199,7 @@ ${M.fromFunds ? `<section><h2>Paid from funds${tip('fromfunds')}</h2>${Object.en
 <div class="cols">${Ms.map(M => { const full = mName(M.m, { month: 'long' }); return `<button data-do="open" data-v="${M.m}" aria-label="${full}: income ${fmt(M.earned)}, spending ${fmt(out(M))}"><span class="plot">${col(M.earned, 'a')}${col(out(M), 'b')}</span><span>${full.slice(0, 3)}</span><span class="tip"><strong>${full}</strong><br>Income ${fmt(M.earned)}<br>Spending ${fmt(out(M))}</span></button>`; }).join('')}</div></section>
 <section><h2>Fund balances at the end of ${y}${tip('yearfunds')}</h2>${fundTiles(funds, true)}</section>
 ${fold('income', 'Income by month', 'incometable', tot(M => M.earned), table([...src, 'Total'], M => { const s = by(M.inc, 'source'); return src.map(n => c(s[n])).join('') + c(M.earned); }, src.map(n => c(tot(M => by(M.inc, 'source')[n] || 0))).join('') + c(tot(M => M.earned))))}
-${fold('expenses', 'Expenses by month', 'expensetable', ys, table([...cat, 'Total', 'Budget', 'Difference', 'Special events', 'Paid from funds'], M => { const s = by(M.normal, 'category'); return cat.map(n => c(s[n])).join('') + c(M.spent) + c(budget(M)) + `<td>${diff(M)}</td>` + c(M.special) + c(M.fromFunds); }, cat.map(n => c(tot(M => by(M.normal, 'category')[n] || 0))).join('') + c(ys) + c(yb) + `<td>${diff({ base: yb, limit: yb, spent: ys })}</td>` + c(tot(M => M.special)) + c(tot(M => M.fromFunds))))}`;
+${fold('expenses', 'Expenses by month', 'expensetable', ys, table([...cat, 'Total', 'Budget', 'Difference', 'Special events', 'Paid from funds'], M => { const s = by(M.normal, 'category'); return cat.map(n => c(s[n])).join('') + c(M.spent) + c(budget(M)) + `<td>${diff(M)}</td>` + c(M.special) + c(M.fromFunds); }, cat.map(n => c(tot(M => by(M.normal, 'category')[n] || 0))).join('') + c(ys) + c(yb) + `<td>${diff({ base: yb, budget: yb, spent: ys })}</td>` + c(tot(M => M.special)) + c(tot(M => M.fromFunds))))}`;
   },
 };
 
@@ -303,6 +304,42 @@ function openCal(name, b) {
   p.innerHTML = calHtml(); p.showPopover(); b.setAttribute('aria-expanded', 'true'); placeCal();
   p.querySelector('.calgrid [aria-pressed=true]')?.focus();
 }
+/* ---------- moving money between funds ---------- */
+const transferRow = t => `<button class="row" data-do="edit" data-kind="Transfers" data-id="${esc(t.id)}"><span>${mark(t.from)}${esc(t.from)} <span class="arrow" aria-label="to">→</span> ${mark(t.to)}${esc(t.to)}<small>${dName(t.date)}${t.note ? ' · ' + esc(t.note) : ''}</small></span><span class="amt">${fmt(t.amount)}</span></button>`;
+// Every fund there is: this month's budget lines and any line that has money.
+const fundNames = m => [...new Set([store.spendFrom, ...store.plan(m).rows.map(r => r.category), ...Object.keys(store.funds('9999-12'))])];
+function transferDialog(r) {
+  const bal = store.funds('9999-12'), left = k => bal[k]?.balance || 0, names = fundNames(month);
+  if (r) for (const k of [r.from, r.to]) if (!names.includes(k)) names.push(k);
+  const from = r?.from || names.filter(k => k !== store.spendFrom).sort((a, b) => left(b) - left(a))[0] || names[0], to = r?.to || (from === store.spendFrom ? names.find(k => k !== from) : store.spendFrom);
+  const opts = v => names.map(k => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(k)} (${rs(left(k))})</option>`).join('');
+  const day = r?.date || (month === thisMonth() ? isoDate(new Date()) : month + '-01');
+  open(`<div class="dhead"><h2>${r ? 'Edit transfer' : 'Move money between funds'}${tip('transfer')}</h2><button type="button" class="ib" data-do="transfers" aria-label="Transfer history" title="Transfer history">${icon('history')}</button></div>
+<div class="fromto"><label>From<select name="from">${opts(from)}</select></label><button type="button" class="ib swap" data-do="swapfunds" aria-label="Swap From and To" title="Swap">${icon('transfer')}</button><label>To<select name="to">${opts(to)}</select></label></div>
+<label class="big">Amount (PKR)<input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${r ? r.amount : ''}" autofocus></label><p id="sumup" class="mute" aria-live="polite"></p>
+<fieldset><legend>Date</legend><div class="when"><button type="button" class="chip" data-do="when" data-v="0">Today</button><button type="button" class="chip" data-do="when" data-v="1">Yesterday</button>${dateField('date', day, 'Date')}</div></fieldset>
+<label>Note (optional)<input name="note" maxlength="300" autocomplete="off" placeholder="Why it was moved" value="${esc(r?.note)}"></label>
+${acts(r ? 'Save' : 'Move money', r ? `<button type="button" class="btn danger" data-do="delete" data-kind="Transfers" data-id="${esc(r.id)}">Delete</button>` : '')}`, f => {
+    const amount = parseAmount(f.get('amount')), date = f.get('date'), a = f.get('from'), b = f.get('to');
+    if (a === b) return 'Choose two different funds.';
+    if (!(amount > 0)) return 'Enter an amount, for example 5000.';
+    if (!/^\d{4}-\d\d-\d\d$/.test(date)) return 'Choose a date.';
+    const has = left(a) + (r && r.from === a ? r.amount : 0) - (r && r.to === a ? r.amount : 0);
+    if (amount > Math.round(has) && !confirm(`${a} has only ${rs(has)}. Move ${rs(amount)} anyway? Its balance will go below zero.`)) return 'Nothing was moved.';
+    change([{ op: 'put', table: 'Transfers', row: { id: r?.id || uid(), date, month: date.slice(0, 7), from: a, to: b, amount, note: f.get('note').trim() } }]);
+    toast(r ? 'Transfer saved' : `Moved ${rs(amount)} from ${a} to ${b}`);
+  });
+  const form = $('#dlg form'), total = () => { const n = parseAmount(form.amount.value); $('#sumup').textContent = n >= 1000 ? rs(n) : ''; };
+  form.amount.oninput = total; total(); pressWhen();
+}
+// All transfers, newest first, by month.
+function transfersDialog() {
+  const all = newest(store.data.Transfers), by = {};
+  for (const t of all) (by[t.month] ||= []).push(t);
+  open(`<div class="dhead"><h2>Transfer history${tip('transfers')}</h2><button type="button" class="chip ic" data-do="transfer">${icon('transfer')}New</button></div>
+${all.length ? Object.entries(by).map(([m, l]) => `<div class="day hmonth">${mName(m)}<span>${fmt(l.reduce((t, x) => t + x.amount, 0))}</span></div>${l.map(transferRow).join('')}`).join('') : empty('No transfers yet. Use “Move money” to shift money from one fund to another.')}
+<div class="acts"><button type="button" class="btn" data-do="close">Close</button></div>`, null, true);
+}
 function planTotal() {
   const t = round2([...document.querySelectorAll('[name=pct]')].reduce((a, i) => a + (Number(i.value) || 0), 0));
   $('#sum').innerHTML = `Total <b class="${t === 100 ? 'ok' : 'over'}">${t}%</b>${t === 100 ? '' : t < 100 ? `, ${round2(100 - t)}% left to allocate` : `, ${round2(t - 100)}% too much`}`;
@@ -334,9 +371,11 @@ function reportDialog(name, year) {
   const turn = (to, label, sign) => `<button type="button" class="ib" data-do="ryear" data-v="${esc(name)}" data-y="${to}" aria-label="${label}" ${to < first || to > last ? 'disabled' : ''}>${sign}</button>`;
   open(`<h2>${mark(name)}${esc(name)} report${tip('report')}</h2>
 <div class="ryear">${turn(y - 1, 'Previous year', '‹')}<strong>${y}</strong>${turn(y + 1, 'Next year', '›')}</div>
-<div class="rtotal"><h3>Full year ${y}</h3><div class="sums"><div><span class="mute">Added</span><b>${fmt(sum('added'))}</b></div><div><span class="mute">Spent</span><b>${fmt(sum('spent'))}</b></div><div><span class="mute">Left</span><b class="${cls(left)}">${fmt(left)}</b></div></div>${Math.round(start) ? `<p class="mute">Left includes ${fmt(start)} carried over from ${y - 1}.</p>` : ''}</div>
+<div class="rtotal"><h3>Full year ${y}</h3><div class="sums"><div><span class="mute">Added</span><b>${fmt(sum('added'))}</b></div><div><span class="mute">Spent</span><b>${fmt(sum('spent'))}</b></div>${Math.round(sum('in') - sum('out')) ? `<div><span class="mute">Moved</span><b>${sum('in') - sum('out') > 0 ? '+' : '-'} ${fmt(Math.abs(sum('in') - sum('out')))}</b></div>` : ''}<div><span class="mute">Left</span><b class="${cls(left)}">${fmt(left)}</b></div></div>${Math.round(start) ? `<p class="mute">Left includes ${fmt(start)} carried over from ${y - 1}.</p>` : ''}</div>
 ${rows.length ? `<div class="rhead rgrid"><span>Month</span><span>Added</span><span>Spent</span><span>Left</span></div>` : empty(`Nothing recorded in ${y}.`)}
-${rows.map(r => `<div class="rmonth"><div class="rgrid"><strong>${mName(r.month, { month: 'long' })}</strong><span class="ok">${amt(r.added, '+ ')}</span><span>${amt(r.spent, '- ')}</span><strong class="${cls(r.balance)}">${fmt(r.balance)}</strong></div>${Math.round(r.waiting) ? `<p class="mute">${fmt(r.waiting)} budgeted, not set aside yet</p>` : ''}</div>`).join('')}
+${rows.map(r => `<div class="rmonth"><div class="rgrid"><strong>${mName(r.month, { month: 'long' })}</strong><span class="ok">${amt(r.added, '+ ')}</span><span>${amt(r.spent, '- ')}</span><strong class="${cls(r.balance)}">${fmt(r.balance)}</strong></div>${Math.round(r.waiting) ? `<p class="mute">${fmt(r.waiting)} budgeted, not set aside yet</p>` : ''}${store.data.Transfers.filter(t => t.month === r.month && (t.from === name || t.to === name)).sort((a, b) => a.date.localeCompare(b.date)).map(t => t.to === name
+    ? `<p class="moved in">+ ${fmt(t.amount)} moved in from ${esc(t.from)}<small>${dName(t.date)}${t.note ? ' · ' + esc(t.note) : ''}</small></p>`
+    : `<p class="moved out">- ${fmt(t.amount)} moved out to ${esc(t.to)}<small>${dName(t.date)}${t.note ? ' · ' + esc(t.note) : ''}</small></p>`).join('')}</div>`).join('')}
 ${Math.round(left) ? `<p class="carry">${left < 0 ? `The ${fmt(-left)} overspent` : `The ${fmt(left)} left`} ${y < now ? 'carried' : 'carries'} over into ${y + 1}.</p>` : ''}
 <div class="acts"><button type="button" class="btn" data-do="close">Close</button></div>`, null, true);
 }
@@ -444,7 +483,8 @@ const theme = () => { document.documentElement.style.colorScheme = LS.getItem('h
 const setFrom = (c, fund) => store.set('from:' + c, fund === store.spendFrom ? '' : fund);
 const act = {
   add: d => entryDialog(d.kind),
-  edit: d => { const r = store.data[d.kind].find(x => x.id === d.id); if (r) entryDialog(d.kind, r); },
+  edit: d => { const r = store.data[d.kind].find(x => x.id === d.id); if (r) d.kind === 'Transfers' ? transferDialog(r) : entryDialog(d.kind, r); },
+  transfer: () => transferDialog(), transfers: () => transfersDialog(),
   delete: d => {
     const row = store.data[d.kind].find(x => x.id === d.id), s = store;
     $('#dlg').close(); if (!row) return;
@@ -458,6 +498,7 @@ const act = {
   help: (d, b) => help(d.v, b),
   when: d => { const t = new Date(); t.setDate(t.getDate() - d.v); setDate('date', isoDate(t)); },
   cal: (d, b) => openCal(d.v, b),
+  swapfunds: () => { const f = $('#dlg form'), a = f.from.value; f.from.value = f.to.value; f.to.value = a; },
   calm: d => { cal.m = shiftMonth(cal.m, +d.v); $('#calpop').innerHTML = calHtml(); placeCal(); $(`#calpop [data-do=calm][data-v="${d.v}"]`).focus(); },
   calday: d => { const name = cal.name; setDate(name, d.v); $('#calpop').hidePopover(); $(`#dlg [data-do=cal][data-v=${name}]`)?.focus(); },
   theme: d => { LS.setItem('hisaab:theme', d.v); theme(); settingsDialog(); },
