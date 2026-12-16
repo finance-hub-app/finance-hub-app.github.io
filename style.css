@@ -189,5 +189,16 @@ dialog .sums{flex-wrap:wrap;gap:10px 30px}dialog .sums b{font-size:22px}
 
 #frombox{margin:-4px 0 12px 30px}
 .pick{margin:4px 0 6px}.pick[hidden]{display:none}.dates{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.dates>label{min-width:0}.dates input{min-width:0;padding-inline:8px}
 @media(max-width:420px){header .ib{width:36px}.month h1{min-width:7.6em}}
+.dates>div{min-width:0}.dates .lab{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}.dates .datebtn{width:100%}
+.datebtn{flex:1 1 170px;min-width:0;display:flex;align-items:center;gap:8px;min-height:42px;padding:8px 11px;background:var(--bg);border:1px solid var(--line);border-radius:8px;font-size:15px;color:var(--ink);text-align:left}.datebtn span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.datebtn svg{color:var(--brand)}.datebtn>svg:last-child{color:var(--mute);transition:transform .15s}.datebtn[aria-expanded=true]{border-color:var(--brand)}.datebtn[aria-expanded=true]>svg:last-child{transform:rotate(180deg)}
+.when .chip[aria-pressed=true]{font-weight:600}
+.calpick{position:fixed;inset:auto;margin:0;width:min(300px,calc(100vw - 20px));padding:10px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);box-shadow:0 10px 34px #0005}
+.calhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}.calhead b{font-size:16px;font-weight:650}.calhead .ib{display:grid;place-items:center}
+.calgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}.calgrid .wd{text-align:center;font-size:12.5px;color:var(--mute);padding:4px 0}
+.calgrid button{position:relative;display:grid;place-items:center;aspect-ratio:1;min-height:34px;border-radius:50%;font-size:14.5px;color:var(--ink)}.calgrid button:hover{background:var(--soft)}
+.calgrid .today{box-shadow:inset 0 0 0 1.5px var(--brand);color:var(--brand);font-weight:700}.calgrid .later{color:var(--mute)}
+.calgrid [aria-pressed=true],.calgrid [aria-pressed=true]:hover{background:var(--brand);color:var(--on);font-weight:700;box-shadow:none}
+.calgrid i{position:absolute;bottom:4px;width:4px;height:4px;border-radius:50%;background:currentColor;opacity:.6}
+.calfoot{display:flex;justify-content:flex-end;margin-top:6px}
+@media(max-width:420px){.when{flex-wrap:wrap}.when .datebtn{flex-basis:100%}}

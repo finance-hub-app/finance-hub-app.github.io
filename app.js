@@ -104,7 +104,7 @@ function byDay(kind, rows) {
 }
 const PATHS = {
   home: 'M3 11l9-8 9 8M5.5 9.5V20h13V9.5M10 20v-6h4v6', income: 'M12 3v13M6.5 11l5.5 5.5 5.5-5.5M4 21h16', budget: 'M12 3a9 9 0 1 0 9 9h-9zM16 3.5A9 9 0 0 1 20.5 8H16z',
-  expenses: 'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6M9 12h6', year: 'M4 21h16M6.5 17v-6M12 17V5M17.5 17v-9', down: 'M6 9.5l6 6 6-6', info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v5.5M12 7.5v.01', report: 'M6 3h9l4 4v14H6zM14.5 3v4.5H19M9.5 12h6M9.5 16h6', download: 'M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', plus: 'M12 5v14M5 12h14', check: 'M5 12.5l4.5 4.5L19 7.5',
+  expenses: 'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6M9 12h6', year: 'M4 21h16M6.5 17v-6M12 17V5M17.5 17v-9', down: 'M6 9.5l6 6 6-6', info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v5.5M12 7.5v.01', report: 'M6 3h9l4 4v14H6zM14.5 3v4.5H19M9.5 12h6M9.5 16h6', download: 'M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', plus: 'M12 5v14M5 12h14', check: 'M5 12.5l4.5 4.5L19 7.5', cal: 'M4 6h16v14H4zM4 10.5h16M8 3.5V7M16 3.5V7', left: 'M14.5 5l-7 7 7 7', right: 'M9.5 5l7 7-7 7',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
 const tip = k => `<button type="button" class="info" data-do="help" data-v="${k}" aria-label="About: ${esc(HELP(store.spendFrom)[k][0])}" title="What is this?">${icon('info')}</button>`;
@@ -230,7 +230,7 @@ function entryDialog(kind, r) {
   open(`<h2>${r ? 'Edit' : 'Add'} ${inc ? 'income' : 'expense'}</h2>
 <label class="big">Amount (PKR)<input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${r ? r.amount : ''}" autofocus></label><p id="sumup" class="mute" aria-live="polite"></p>
 <fieldset><legend>${inc ? 'Where is it from?' : 'What is it for?'}</legend><div class="pills">${opts.map(o => `<label><input type="radio" name="${key}" value="${esc(o)}" ${o === v[key] ? 'checked' : ''}><span>${esc(o)}</span></label>`).join('')}</div>${inc ? '' : '<p class="mute" id="fundinfo"></p>'}</fieldset>
-<fieldset><legend>Date</legend><div class="when"><button type="button" class="chip" data-do="when" data-v="0">Today</button><button type="button" class="chip" data-do="when" data-v="1">Yesterday</button><input type="date" name="date" aria-label="Date" value="${v.date}"></div></fieldset>
+<fieldset><legend>Date</legend><div class="when"><button type="button" class="chip" data-do="when" data-v="0">Today</button><button type="button" class="chip" data-do="when" data-v="1">Yesterday</button>${dateField('date', v.date, 'Date')}</div></fieldset>
 <label>Note (optional)<input name="note" maxlength="300" autocomplete="off" value="${esc(v.note)}"></label>
 ${inc ? '' : `<label class="check"><input type="checkbox" name="special" ${v.special ? 'checked' : ''}><span>Special event<small>Such as Eid or a wedding.</small></span></label><label id="frombox">Take it from<select name="from">${froms.map(([x, t]) => `<option value="${esc(x)}" ${x === (v.special || 'Yes') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`}
 ${acts('Save', r ? `<button type="button" class="btn danger" data-do="delete" data-kind="${kind}" data-id="${esc(r.id)}">Delete</button>` : '')}`, f => {
@@ -244,7 +244,7 @@ ${acts('Save', r ? `<button type="button" class="btn danger" data-do="delete" da
     toast(row.month === month ? 'Saved' : `Saved in ${mName(row.month)}`);
   });
   const form = $('#dlg form'), total = () => { const n = parseAmount(form.amount.value); $('#sumup').textContent = n >= 1000 ? rs(n) : ''; };
-  form.amount.oninput = total; total();
+  form.amount.oninput = total; total(); pressWhen();
   if (inc) return;
   const info = () => {
     const fund = store.fundOf(form.category.value), own = fund !== store.spendFrom;
@@ -258,6 +258,50 @@ ${acts('Save', r ? `<button type="button" class="btn danger" data-do="delete" da
     if (e.target === form.special && form.special.checked) $('#frombox').scrollIntoView({ block: 'nearest' });
   };
   info();
+}
+/* ---------- a small calendar for choosing a date ---------- */
+const dShort = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const dLong = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+// A button showing the date; the value itself travels in a hidden field of the same name.
+const dateField = (name, v, label) => `<input type="hidden" name="${name}" value="${v}"><button type="button" class="datebtn" data-do="cal" data-v="${name}" aria-haspopup="dialog" aria-expanded="false" aria-label="${label}: ${dLong(v)}">${icon('cal')}<span>${dShort(v)}</span>${icon('down')}</button>`;
+function setDate(name, d) {
+  const f = $('#dlg form'), b = f?.querySelector(`[data-do=cal][data-v=${name}]`); if (!b) return;
+  f.elements[name].value = d; b.querySelector('span').textContent = dShort(d); b.setAttribute('aria-label', b.getAttribute('aria-label').replace(/:.*/, ': ' + dLong(d)));
+  pressWhen(); f.dispatchEvent(new Event('change', { bubbles: true }));
+}
+// "Today" and "Yesterday" look pressed when they are the chosen date.
+function pressWhen() {
+  const f = $('#dlg form'), v = f?.elements.date?.value;
+  f?.querySelectorAll('[data-do=when]').forEach(c => { const t = new Date(); t.setDate(t.getDate() - c.dataset.v); c.setAttribute('aria-pressed', isoDate(t) === v); });
+}
+let cal = {}, calShut = 0;
+// The month in the calendar: weeks start on Monday, the chosen day is filled, today has a ring, and a dot marks days with entries.
+function calHtml() {
+  const m = cal.m, today = isoDate(new Date()), chosen = $('#dlg form').elements[cal.name].value, first = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1), n = new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
+  const used = new Set([...store.data.Income, ...store.data.Expenses].filter(r => r.month === m).map(r => r.date)), days = Array((first.getDay() + 6) % 7).fill('');
+  for (let i = 1; i <= n; i++) days.push(`${m}-${String(i).padStart(2, '0')}`);
+  return `<div class="calhead"><button type="button" class="ib" data-do="calm" data-v="-1" aria-label="Previous month">${icon('left')}</button><b>${mName(m)}</b><button type="button" class="ib" data-do="calm" data-v="1" aria-label="Next month">${icon('right')}</button></div>
+<div class="calgrid">${['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(w => `<span class="wd">${w}</span>`).join('')}${days.map(d => !d ? '<span></span>' : `<button type="button" data-do="calday" data-v="${d}" class="${d === today ? 'today' : ''} ${d > today ? 'later' : ''}" aria-pressed="${d === chosen}" aria-label="${dLong(d)}${used.has(d) ? ', has entries' : ''}">${+d.slice(8)}${used.has(d) ? '<i></i>' : ''}</button>`).join('')}</div>
+<div class="calfoot"><button type="button" class="chip" data-do="calday" data-v="${today}">Today</button></div>`;
+}
+// Opens below the date button, or above it when there is no room.
+function placeCal() {
+  const p = $('#calpop'), b = $(`#dlg [data-do=cal][data-v=${cal.name}]`); if (!p || !b) return;
+  const r = b.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight, up = r.bottom + h + 10 > innerHeight && r.top > h + 10;
+  p.style.left = Math.max(10, Math.min(r.left, innerWidth - w - 10)) + 'px';
+  p.style.top = (up ? r.top - h - 6 : Math.max(10, Math.min(r.bottom + 6, innerHeight - h - 10))) + 'px';
+}
+function openCal(name, b) {
+  if (Date.now() - calShut < 350 && cal.name === name) return; // the press that just closed it
+  let p = $('#calpop');
+  if (!p) {
+    p = document.createElement('div'); p.id = 'calpop'; p.className = 'calpick'; p.popover = 'auto'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Choose a date');
+    p.addEventListener('beforetoggle', e => { if (e.newState === 'closed') { calShut = Date.now(); $('#dlg [data-do=cal][aria-expanded=true]')?.setAttribute('aria-expanded', 'false'); } });
+  }
+  $('#dlg').append(p);
+  cal = { name, m: $('#dlg form').elements[name].value.slice(0, 7) };
+  p.innerHTML = calHtml(); p.showPopover(); b.setAttribute('aria-expanded', 'true'); placeCal();
+  p.querySelector('.calgrid [aria-pressed=true]')?.focus();
 }
 function planTotal() {
   const t = round2([...document.querySelectorAll('[name=pct]')].reduce((a, i) => a + (Number(i.value) || 0), 0));
@@ -306,7 +350,7 @@ function exportDialog() {
 <fieldset class="choice"><legend>Which period?</legend>${radio('month', 'One month', 'Budget plan, income, spending and funds.', page !== 'year')}${radio('year', 'One year', 'Month by month, with totals.', page === 'year')}${radio('custom', 'Choose dates', 'From any day to any day.')}</fieldset>
 <div class="pick" data-for="month"><label>Month<select name="m">${months.map(m => `<option value="${m}" ${m === (month <= now ? month : now) ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></label></div>
 <div class="pick" data-for="year"><label>Year<select name="y">${years.map(y => `<option ${y === month.slice(0, 4) ? 'selected' : ''}>${y}</option>`).join('')}</select></label></div>
-<div class="pick dates" data-for="custom"><label>From<input type="date" name="from" value="${start}"></label><label>To<input type="date" name="to" value="${end}"></label></div>
+<div class="pick dates" data-for="custom"><div><span class="lab">From</span>${dateField('from', start, 'From')}</div><div><span class="lab">To</span>${dateField('to', end, 'To')}</div></div>
 <p class="err" role="alert"></p><div class="acts"><button type="button" class="btn alt" data-do="close">Cancel</button><button class="btn alt" name="as" value="xlsx">Excel</button><button class="btn" name="as" value="pdf">PDF</button></div>`, f => {
     const kind = f.get('kind'), as = f.get('as') || 'pdf';
     let p;
@@ -412,7 +456,10 @@ const act = {
   report: d => reportDialog(d.v, +month.slice(0, 4)),
   ryear: d => reportDialog(d.v, +d.y),
   help: (d, b) => help(d.v, b),
-  when: d => { const t = new Date(); t.setDate(t.getDate() - d.v); $('#dlg [name=date]').value = isoDate(t); },
+  when: d => { const t = new Date(); t.setDate(t.getDate() - d.v); setDate('date', isoDate(t)); },
+  cal: (d, b) => openCal(d.v, b),
+  calm: d => { cal.m = shiftMonth(cal.m, +d.v); $('#calpop').innerHTML = calHtml(); placeCal(); $(`#calpop [data-do=calm][data-v="${d.v}"]`).focus(); },
+  calday: d => { const name = cal.name; setDate(name, d.v); $('#calpop').hidePopover(); $(`#dlg [data-do=cal][data-v=${name}]`)?.focus(); },
   theme: d => { LS.setItem('hisaab:theme', d.v); theme(); settingsDialog(); },
   fold: d => { LS.setItem('hisaab:open:' + d.v, unfolded(d.v) ? '' : '1'); render(); $(`[data-do=fold][data-v=${d.v}]`)?.focus(); },
   shift: d => { month = shiftMonth(month, +d.v); render(); },
