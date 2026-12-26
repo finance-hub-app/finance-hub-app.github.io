@@ -1,5 +1,5 @@
 import { CONFIG } from './config.js';
-import { Store, Google, sync, queueAll, readBackup, restore, parseAmount, isoDate, shiftMonth, planId, by, uid } from './store.js';
+import { Store, Google, sync, queueAll, readBackup, restore, parseAmount, isoDate, shiftMonth, planId, by, uid, dueReminder } from './store.js';
 import { HELP } from './help.js';
 import { design, pdf, xlsx, period, monthName, PARTS } from './report.js';
 
@@ -412,6 +412,30 @@ function exportDialog() {
   const form = $('#dlg form'), show = () => form.querySelectorAll('.pick').forEach(d => { d.hidden = d.dataset.for !== form.kind.value; });
   form.addEventListener('change', show); show();
 }
+/* ---------- income reminder: only in the phone app and the PC software ---------- */
+const PHONE = globalThis.Phone, DESKTOP = globalThis.Desktop;
+const remindAt = () => LS.getItem('hisaab:remind') || '10:00';
+const noIncome = () => !store.data.Income.some(r => r.month === thisMonth());
+function reminderSetting() {
+  if (!PHONE?.notifyOk && !DESKTOP) return '';
+  const at = remindAt(), hours = Array.from({ length: 18 }, (_, i) => i + 6), blocked = PHONE && at !== 'off' && !PHONE.notifyOk();
+  return `<div class="set"><h3>Income reminder${tip('remind')}</h3><p class="small mute" style="margin-bottom:6px">${PHONE ? 'A notification' : 'A Windows notification while Finance Hub is open'}, if no income is added for the month by the 1st, 5th, 10th and every 5 days after.</p><select id="remind" aria-label="Income reminder"><option value="off">Off</option>${hours.map(h => `<option value="${String(h).padStart(2, '0')}:00" ${+at.slice(0, 2) === h ? 'selected' : ''}>At ${h % 12 || 12}:00 ${h < 12 ? 'AM' : 'PM'}</option>`).join('')}</select>${blocked ? '<p class="small" style="margin-top:8px">Notifications are turned off for Finance Hub on this phone. <button type="button" class="chip" data-do="notify">Turn on</button></p>' : ''}</div>`;
+}
+// The phone schedules its own notifications, also while the app is closed. The PC software checks here while it is open;
+// a reminder whose day passed while it was closed is shown once when it opens.
+function remind() {
+  if (!noIncome()) return PHONE?.quiet?.();
+  const due = DESKTOP && dueReminder(new Date(), remindAt());
+  if (!due || LS.getItem('hisaab:reminded') === due) return;
+  LS.setItem('hisaab:reminded', due);
+  DESKTOP.remind(`No income added for ${mName(thisMonth(), { month: 'long' })} yet`, 'Click to add it, so your budget can be worked out.');
+}
+// Opened from the reminder. The sync has just run, so income added on another device is already here.
+function fromReminder() {
+  if (!sessionStorage.getItem('hisaab:add')) return;
+  sessionStorage.removeItem('hisaab:add'); month = thisMonth(); go('income');
+  if (noIncome()) entryDialog('Income'); else toast(`Income for ${mName(month, { month: 'long' })} is already added.`);
+}
 function settingsDialog() {
   const block = (k, title) => `<div class="set"><h3>${title}${tip('setsources')}</h3><div class="chips">${store.list(k).map(n => `<button type="button" class="chip" data-do="unlist" data-k="${k}" data-v="${esc(n)}" aria-label="Remove ${esc(n)}">${esc(n)} ×</button>`).join('')}</div><div class="add"><input id="new-${k}" aria-label="New name" placeholder="Add new" maxlength="40"><button type="button" class="btn alt" data-do="enlist" data-k="${k}">Add</button></div></div>`;
   const funds = [...new Set([store.spendFrom, ...store.plan(month).rows.map(r => r.category)])];
@@ -424,7 +448,7 @@ function settingsDialog() {
   open(`<h2>Settings</h2><div class="set"><h3>Google account${tip('account')}</h3>${account}</div>${block('sources', 'Income sources')}${cats}
 <p class="small mute" style="margin-bottom:12px">Removing a name keeps its old entries.</p>
 <div class="set"><h3>Monthly budget line${tip('main')}</h3><p class="small mute" style="margin-bottom:6px">Everyday expenses are counted against this line each month.</p><select id="spendFrom" aria-label="Monthly budget line">${funds.map(n => `<option ${n === store.spendFrom ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
-<div class="set"><h3>Appearance</h3><div class="chips">${[['', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => `<button type="button" class="chip" aria-pressed="${(LS.getItem('hisaab:theme') || '') === v}" data-do="theme" data-v="${v}">${t}</button>`).join('')}</div></div>
+${reminderSetting()}<div class="set"><h3>Appearance</h3><div class="chips">${[['', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => `<button type="button" class="chip" aria-pressed="${(LS.getItem('hisaab:theme') || '') === v}" data-do="theme" data-v="${v}">${t}</button>`).join('')}</div></div>
 <div class="set"><h3>Backup${tip('backup')}</h3><button type="button" class="chip" data-do="backup">Download a copy</button> <button type="button" class="chip" data-do="pickfile">Restore from a file</button></div><div class="acts"><button type="button" class="btn" data-do="close">Done</button></div>`);
 }
 // A small box beside the "i". Pressing anywhere else, scrolling or Esc closes it.
@@ -530,12 +554,14 @@ const act = {
     settingsDialog();
   },
   unlist: d => { const l = store.list(d.k).filter(x => x !== d.v); if (!l.length) return toast('Keep at least one.'); store.set(d.k, l.join(' | ')); change([]); settingsDialog(); },
+  notify: () => { $('#dlg').close(); PHONE.askNotify(true); },
   backup: () => saveCopy('finance-hub'), pickfile: pickFile,
 };
 function go(p) { page = p; history.replaceState(null, '', '#' + p); render(); scrollTo(0, 0); }
 document.addEventListener('click', e => { const b = e.target.closest('[data-do],[data-go]'); if (!b) return; b.dataset.go ? go(b.dataset.go) : act[b.dataset.do](b.dataset, b); });
 document.addEventListener('change', e => {
   if (e.target.id === 'remark') { store.set('remark:' + month, e.target.value.trim()); later(); paintStatus(); toast('Remark saved'); }
+  if (e.target.id === 'remind') { LS.setItem('hisaab:remind', e.target.value); if (PHONE && e.target.value !== 'off' && !PHONE.notifyOk()) PHONE.askNotify(false); toast(e.target.value === 'off' ? 'Reminder turned off' : 'Reminder saved'); }
   if (e.target.id === 'spendFrom') { store.set('spendFrom', e.target.value); change([]); settingsDialog(); }
   if (e.target.dataset.from) { setFrom(e.target.dataset.from, e.target.value); change([]); toast('Saved'); }
 });
@@ -552,7 +578,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !r
 setInterval(() => { if (!document.hidden) runSync(); }, 60e3);
 
 theme();
+if (new URLSearchParams(location.search).get('add') === 'income') { sessionStorage.setItem('hisaab:add', '1'); history.replaceState(null, '', here + location.hash); }
 await finishSignIn();
 render();
-if (!renew()) runSync();
+if (!renew()) {
+  await runSync(); fromReminder(); remind();
+  if (PHONE?.notifyOk && signedIn() && remindAt() !== 'off' && !PHONE.notifyOk() && !LS.getItem('hisaab:asked')) { LS.setItem('hisaab:asked', '1'); PHONE.askNotify(false); }
+}
+setInterval(remind, 60e3);
 if ('serviceWorker' in navigator && !CONFIG.mock) navigator.serviceWorker.register('sw.js');

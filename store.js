@@ -139,6 +139,13 @@ export class Store {
     return { m, inc, exp, earned, base, manual, plan: { ...plan, rows }, percent, limit, moved, budget, transfers: tr, spent, left: budget - spent, special: sum(exp.filter(r => !this.paidFrom(r))), normal, funded, fromFunds: sum(funded), remark: this.setting('remark:' + m) };
   }
 }
+// The latest reminder day of this month whose time has come ('' before the first one). The Android app has the same days in Reminder.java.
+export const REMIND_DAYS = [1, 5, 10, 15, 20, 25, 30];
+export function dueReminder(now, at) {
+  if (!/^\d\d:\d\d$/.test(at)) return '';
+  const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`, day = REMIND_DAYS.filter(d => d < now.getDate() || (d === now.getDate() && time >= at)).pop();
+  return day ? isoDate(new Date(now.getFullYear(), now.getMonth(), day)) : '';
+}
 export const planId = (m, c) => m + '|' + c;
 export const by = (rows, key) => rows.reduce((o, r) => { o[r[key]] = (o[r[key]] || 0) + r.amount; return o; }, {});
 
