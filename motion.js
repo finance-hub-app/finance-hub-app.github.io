@@ -3,7 +3,8 @@
 // bars stretch, and rows move to their new places. Nothing here changes data, and it all stays off when the
 // device asks for less movement.
 const EASE = 'cubic-bezier(.22, 1, .36, 1)', $ = s => document.querySelector(s), all = (s, r = document) => [...r.querySelectorAll(s)];
-const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden;
+export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const still = () => calm() || document.hidden;
 const BARS = '.bar i, .cols .plot i';
 const onScreen = r => r && r.width && r.bottom > 0 && r.top < innerHeight, near = r => r.bottom > -200 && r.top < innerHeight + 200;
 
@@ -66,19 +67,14 @@ export function after(b) {
     if (v.key && !old?.key && justNow()) into(main, b); else if (old?.key && v.page === 'settings') back(main, b, old); else enter(main);
     return once();
   }
-  if (v.month !== old.month) { run(main, b); return slide(main, v.month > old.month ? 1 : -1); }
+  if (v.month !== old.month) return run(main, b); // the page slides by itself, see strip.js
   run(main, b); chips(b, main); rows(b, main); shift(b, main);
 }
 // The parts of a page rise one after another.
-const parts = main => [...main.children].flatMap(x => x.matches('.two, .tiles, .options') ? [...x.children] : x);
+const parts = main => [...main.children].flatMap(x => x.matches('.mslide') ? parts(x.firstElementChild) : x.matches('.two, .tiles, .options') ? [...x.children] : x);
 function enter(main) {
   parts(main).forEach((x, i) => x.matches('header') ? x.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: 'ease' })
     : x.animate([{ opacity: 0, transform: 'translateY(16px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: Math.min(i, 7) * 34, easing: EASE, fill: 'backwards' }));
-}
-// Another month or year comes in from the side it lies on.
-function slide(main, way) {
-  main.querySelector('header h1')?.animate([{ opacity: 0, transform: `translateX(${way * 22}px)` }, { opacity: 1, transform: 'none' }], { duration: 340, easing: EASE });
-  parts(main).filter(x => !x.matches('header, .note')).forEach((x, i) => x.animate([{ opacity: 0, transform: `translateX(${way * 30}px)` }, { opacity: 1, transform: 'none' }], { duration: 380, delay: Math.min(i, 5) * 26, easing: EASE, fill: 'backwards' }));
 }
 // The old page stays behind (or in front) as a picture of itself for as long as the movement lasts.
 function ghostOf(b, front) {

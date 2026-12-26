@@ -251,3 +251,12 @@ dialog:not([open]){pointer-events:none}
 .scrolled header{box-shadow:0 2px 14px #0003;background:color-mix(in srgb,var(--bg) 88%,var(--brand))}
 .onepart .check{margin:14px 0}.srow.old{grid-template-columns:minmax(0,1fr) auto auto;gap:6px}
 #ask.long{width:min(440px,calc(100vw - 28px));text-align:left}#ask.long h2{text-align:center}#ask ul{margin:10px 0 0;padding-left:20px;display:grid;gap:8px;font-size:15px;color:var(--mute)}#ask li b{color:var(--ink);font-weight:600}
+
+/* ---------- the row of months, see strip.js ---------- */
+header .plain h1{font-size:23px}
+.mstrip{position:relative;display:flex;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;margin:0 -14px 14px;padding-inline:calc(50% - 38px);border-bottom:2px solid var(--line);user-select:none}.mstrip::-webkit-scrollbar{display:none}
+.mstrip button{flex:none;min-width:104px;min-height:50px;padding:6px 14px;display:grid;place-content:center;justify-items:center;font-size:16px;line-height:1.2;color:var(--mute)}.mstrip button small{font-size:12px}.mstrip button:hover{color:var(--ink)}.mstrip [aria-current]{color:var(--ink);font-weight:700}
+.mstrip :focus-visible{outline-offset:-3px}.mbar{position:absolute;bottom:0;height:4px;border-radius:4px 4px 0 0;background:var(--brand)}
+.mslide{position:relative;overflow:clip;border-radius:10px;min-width:0;user-select:none;touch-action:pan-y}.mslide>:is(.mpane,.ghost){display:flow-root;will-change:transform}.mslide>.ghost{position:absolute;left:0;right:0}
+@media(min-width:640px){.mstrip{margin-inline:0;padding-inline:calc(50% - 52px)}}
+@media(max-width:859px){header .now{order:0}header:has(.now) #status span{display:none}header:has(.now) #status{padding:7px;border:0;background:none}}

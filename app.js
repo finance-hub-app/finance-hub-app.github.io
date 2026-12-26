@@ -2,6 +2,7 @@ import { CONFIG } from './config.js';
 import { Store, Google, sync, switchSheet, queueAll, readBackup, restore, parseAmount, isoDate, shiftMonth, planId, by, uid, dueReminder } from './store.js';
 import { HELP } from './help.js';
 import * as motion from './motion.js';
+import * as strip from './strip.js';
 import { design, pdf, xlsx, period, monthName, PARTS } from './report.js';
 
 const $ = s => document.querySelector(s), LS = localStorage;
@@ -230,16 +231,31 @@ ${fold('expenses', 'Expenses by month', 'expensetable', ys, table([...cat, 'Tota
   },
 };
 
+// Months from the first one with anything in it (at least a year back) to two months ahead; years likewise.
+const firstMonth = m => ['Income', 'Expenses', 'Budgets', 'Transfers'].reduce((a, t) => store.data[t].reduce((b, r) => r.month < b ? r.month : b, a), m);
+function monthRow() {
+  const cur = thisMonth(), first = firstMonth(shiftMonth(cur, -11)), end = shiftMonth(cur, 2), l = [];
+  for (let m = month < first ? month : first; m <= (month > end ? month : end); m = shiftMonth(m, 1)) l.push([m, mName(m, { month: 'long' }), m.slice(0, 4) === cur.slice(0, 4) ? '' : m.slice(0, 4)]);
+  return strip.row('Month', l, month);
+}
+function yearRow() {
+  const cur = +thisMonth().slice(0, 4), y = +month.slice(0, 4), l = [];
+  for (let i = Math.min(+firstMonth(cur - 1 + '-01').slice(0, 4), y); i <= Math.max(cur, y); i++) l.push([i + month.slice(4), i, '']);
+  return strip.row('Year', l, month);
+}
+strip.bind({ month: () => month, choose: m => { month = m; render(); }, pane: m => { const now = month; month = m; try { return views[page](store.month(m)); } finally { month = now; } } });
 function render(top) {
   const was = motion.before({ page, key: part, month: page === 'year' ? month.slice(0, 4) : month });
-  const yr = page === 'year', step = yr ? 12 : 1, cur = yr ? month.slice(0, 4) === thisMonth().slice(0, 4) : month === thisMonth();
+  const yr = page === 'year', cur = yr ? month.slice(0, 4) === thisMonth().slice(0, 4) : month === thisMonth();
   const kind = page === 'income' ? 'Income' : 'Expenses';
+  strip.keep();
   $('#app').innerHTML = `<nav aria-label="Pages"><div class="name">Finance Hub</div>${Object.entries(PAGES).map(([k, v]) => `<button data-go="${k}" ${k === page ? 'aria-current="page"' : ''}><span>${icon(k)}${v}</span></button>`).join('')}<button class="quick" data-do="add" data-kind="Expenses">${icon('plus')}Add expense</button></nav>
-<main><header>${page === 'settings' ? `<div class="month plain"><button class="ib" data-do="back" aria-label="Back">${icon('left')}</button><h1>${part ? OPTIONS[part][0] + tip(OPTIONS[part][2]) : 'Settings'}</h1></div><button id="status" data-do="status"></button>` : `<div class="month"><button class="ib" data-do="shift" data-v="${-step}" aria-label="Previous ${yr ? 'year' : 'month'}">‹</button><h1>${yr ? month.slice(0, 4) : mName(month)}</h1><button class="ib" data-do="shift" data-v="${step}" aria-label="Next ${yr ? 'year' : 'month'}">›</button></div>${cur ? '' : `<button class="chip now" data-do="today">${yr ? 'This year' : 'This month'}</button>`}<button id="status" data-do="status"></button><button class="ib gear" data-do="export" aria-label="Download a report" title="Download a report">${icon('download')}</button><button class="ib gear" data-do="settings" aria-label="Settings" title="Settings">${icon('gear')}</button>`}</header>
-${signedIn() || page === 'settings' ? '' : '<div class="note"><span>Sign in with Google to save to your own Google Sheet and see it on your phone and PC.</span><button class="btn" data-do="signin">Sign in with Google</button></div>'}${statusErr ? `<div class="note"><span>${esc(statusErr)}</span>${status === 'missing' ? '<button class="btn" data-do="recreate">Create a new sheet</button>' : ''}</div>` : ''}
-${page === 'settings' ? settingsPage() : views[page](store.month(month))}</main>${page === 'home' ? `<button class="btn fab" data-do="add" data-kind="${kind}">${icon('plus')}Expense</button>` : ''}`;
+<main><header>${page === 'settings' ? `<div class="month plain"><button class="ib" data-do="back" aria-label="Back">${icon('left')}</button><h1>${part ? OPTIONS[part][0] + tip(OPTIONS[part][2]) : 'Settings'}</h1></div><button id="status" data-do="status"></button>` : `<div class="month plain"><h1>${PAGES[page]}</h1></div>${cur ? '' : `<button class="chip now" data-do="today">${yr ? 'This year' : 'This month'}</button>`}<button id="status" data-do="status"></button><button class="ib gear" data-do="export" aria-label="Download a report" title="Download a report">${icon('download')}</button><button class="ib gear" data-do="settings" aria-label="Settings" title="Settings">${icon('gear')}</button>`}</header>
+${page === 'settings' ? '' : yr ? yearRow() : monthRow()}${signedIn() || page === 'settings' ? '' : '<div class="note"><span>Sign in with Google to save to your own Google Sheet and see it on your phone and PC.</span><button class="btn" data-do="signin">Sign in with Google</button></div>'}${statusErr ? `<div class="note"><span>${esc(statusErr)}</span>${status === 'missing' ? '<button class="btn" data-do="recreate">Create a new sheet</button>' : ''}</div>` : ''}
+${page === 'settings' ? settingsPage() : strip.pane(views[page](store.month(month)))}</main>${page === 'home' ? `<button class="btn fab" data-do="add" data-kind="${kind}">${icon('plus')}Expense</button>` : ''}`;
   if (top) scrollTo(0, 0);
   paintStatus();
+  strip.place();
   motion.after(was);
   if (part === 'backup') findEarlier();
 }
@@ -614,8 +630,8 @@ const act = {
   theme: d => { LS.setItem('hisaab:theme', d.v); theme(); render(); },
   back: () => go(part ? 'settings' : last), rename: d => renameDialog(d.k, d.v),
   fold: d => { LS.setItem('hisaab:open:' + d.v, unfolded(d.v) ? '' : '1'); render(); $(`[data-do=fold][data-v=${d.v}]`)?.focus(); },
-  shift: d => { month = shiftMonth(month, +d.v); render(); },
-  today: () => { month = thisMonth(); render(); },
+  pickmonth: d => strip.toMonth(d.v),
+  today: () => strip.toMonth(thisMonth()),
   open: d => { month = d.v; go('home'); },
   filter: d => { filter = d.v; render(); },
   plan: planDialog,
