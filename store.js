@@ -1,7 +1,7 @@
 // Data model, calculations and Google Sheets sync. No DOM code in this file.
 export const TABLES = {
   Income: { heads: ['Date', 'Month', 'Source', 'Amount', 'Note', 'ID'], keys: ['date', 'month', 'source', 'amount', 'note', 'id'] },
-  Expenses: { heads: ['Date', 'Month', 'Category', 'Amount', 'Note', 'Special', 'ID'], keys: ['date', 'month', 'category', 'amount', 'note', 'special', 'id'] },
+  Expenses: { heads: ['Date', 'Month', 'Category', 'Amount', 'Note', 'Special', 'ID', 'Paid from'], keys: ['date', 'month', 'category', 'amount', 'note', 'special', 'id', 'from'] },
   Budgets: { heads: ['Month', 'Category', 'Percent', 'Account', 'Moved', 'ID'], keys: ['month', 'category', 'percent', 'account', 'moved', 'id'] },
   Settings: { heads: ['Key', 'Value'], keys: ['id', 'value'] },
   Transfers: { heads: ['Date', 'Month', 'From', 'To', 'Amount', 'Note', 'ID'], keys: ['date', 'month', 'from', 'to', 'amount', 'note', 'id'] },
@@ -82,7 +82,8 @@ export class Store {
   fundOf(category) { return this.setting('from:' + category) || this.spendFrom; }
   // The line one expense is taken from. A special event carries its own choice in the Special column:
   // "Yes" means it is only recorded and not taken from any line (shown here as '').
-  paidFrom(r) { return !r.special ? this.fundOf(r.category) : /^(yes|y|true|x)$/i.test(r.special) ? '' : r.special; }
+  // An ordinary expense uses its category's line, unless another one was chosen for it.
+  paidFrom(r) { return !r.special ? r.from || this.fundOf(r.category) : /^(yes|y|true|x)$/i.test(r.special) ? '' : r.special; }
   base(m) {
     const set = parseAmount(this.setting('income:' + m));
     return Number.isNaN(set) ? this.data.Income.reduce((t, r) => r.month === m ? t + r.amount : t, 0) : set;
@@ -141,7 +142,7 @@ export class Store {
     const rows = (t, k) => { for (const r of this.data[t]) if (r[k] === from) put(t, { ...r, [k]: to }); }, set = (id, value, was) => put('Settings', { id, value }, was);
     if (kind === 'funds') {
       for (const r of this.data.Budgets) if (r.category === from) put('Budgets', { ...r, category: to, id: planId(r.month, to) }, r.id);
-      rows('Expenses', 'special');
+      rows('Expenses', 'special'); rows('Expenses', 'from');
       for (const r of this.data.Transfers) if (r.from === from || r.to === from) put('Transfers', { ...r, from: r.from === from ? to : r.from, to: r.to === from ? to : r.to });
       if (this.spendFrom === from) set('spendFrom', to);
       for (const r of this.data.Settings) if (r.id.startsWith('from:') && r.value === from) set(r.id, to);
@@ -215,8 +216,10 @@ export class Google {
   }
   // Adds whatever tabs are missing in one atomic request; returns title -> sheetId.
   async ensureTabs(id) {
-    const get = async () => Object.fromEntries((await this.call(`${this.sheets}/${id}?fields=sheets.properties(sheetId,title)`)).sheets.map(s => [s.properties.title, s.properties.sheetId]));
+    const cols = {}, get = async () => Object.fromEntries((await this.call(`${this.sheets}/${id}?fields=sheets.properties(sheetId,title,gridProperties.columnCount)`)).sheets.map(({ properties: p }) => { cols[p.title] = p.gridProperties?.columnCount; return [p.title, p.sheetId]; }));
     const have = await get(), requests = [];
+    // A sheet made before a column was added gets room for it; its heading is written by sync().
+    for (const n of NAMES) if (n in have && cols[n] < TABLES[n].heads.length) requests.push({ appendDimension: { sheetId: have[n], dimension: 'COLUMNS', length: TABLES[n].heads.length - cols[n] } });
     const isNew = !NAMES.some(n => n in have);
     if (isNew) requests.push({ updateSpreadsheetProperties: { properties: { locale: 'en_GB' }, fields: 'locale' } });
     const cell = v => ({ userEnteredValue: { stringValue: v }, userEnteredFormat: { textFormat: { bold: true }, backgroundColor: { red: .88, green: .93, blue: .91 } } });
@@ -245,7 +248,7 @@ export class Google {
     return get();
   }
   async read(id) {
-    const r = NAMES.map(n => `ranges=${n}!A:${'ABCDEFG'[TABLES[n].heads.length - 1]}`).join('&');
+    const r = NAMES.map(n => `ranges=${n}!A:${'ABCDEFGH'[TABLES[n].heads.length - 1]}`).join('&');
     const { valueRanges } = await this.call(`${this.sheets}/${id}/values:batchGet?${r}&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`);
     return Object.fromEntries(NAMES.map((n, i) => [n, valueRanges[i].values || []]));
   }
@@ -272,7 +275,7 @@ function readRow(table, cells, seen) {
     return seen.has(r.id) ? { bad: false } : r;
   }
   r.date = parseDate(r.date); r.amount = parseAmount(r.amount); r.month = r.date.slice(0, 7);
-  str(table === 'Income' ? 'source' : 'category'); str('note'); str('id'); if ('special' in r) str('special');
+  str(table === 'Income' ? 'source' : 'category'); str('note'); str('id'); if ('special' in r) { str('special'); str('from'); }
   if (!r.date || Number.isNaN(r.amount)) return { bad: true };
   if (table === 'Income') r.source ||= 'Others'; else r.category ||= 'Personal';
   // Rows typed or copied straight in the sheet get their own ID.
@@ -319,7 +322,11 @@ export async function sync(store, g) {
   let bad = 0;
   for (const t of NAMES) {
     const { heads, keys } = TABLES[t];
-    if (heads.some((h, i) => String(raw[t][0]?.[i] ?? '').trim() !== h)) throw new ApiError(-1, `The column headings in the "${t}" tab were changed. Put them back as: ${heads.join(', ')}`);
+    const top = heads.map((_, i) => String(raw[t][0]?.[i] ?? '').trim());
+    if (t === 'Expenses' && !top.at(-1) && heads.every((h, i) => i === heads.length - 1 || top[i] === h)) {
+      await g.call(`${g.sheets}/${id}/values:batchUpdate`, 'POST', { valueInputOption: 'RAW', data: [{ range: `${t}!A1`, values: [heads] }] }); top[heads.length - 1] = heads.at(-1);
+    }
+    if (heads.some((h, i) => top[i] !== h)) throw new ApiError(-1, `The column headings in the "${t}" tab were changed. Put them back as: ${heads.join(', ')}`);
     data[t] = []; at[t] = {};
     const seen = new Set();
     raw[t].slice(1).forEach((cells, i) => {

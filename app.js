@@ -257,20 +257,21 @@ function entryDialog(kind, r) {
   const last = LS.getItem('hisaab:last:' + key);
   const v = r || { date: month === thisMonth() ? isoDate(new Date()) : month + '-01', [key]: list.includes(last) ? last : list[0] };
   const opts = list.includes(v[key]) ? list : [v[key], ...list];
-  const bal = store.funds('9999-12'), lines = [...new Set([...store.plan(v.date.slice(0, 7)).rows.map(x => x.category), store.paidFrom(v)].filter(x => x && !inc))];
-  const froms = [['Yes', 'No budget line, just record it'], ...lines.map(x => [x, x === store.spendFrom ? `${x} (this month’s budget)` : `${x} (${rs(bal[x]?.balance || 0)} left)`])];
+  const bal = store.funds('9999-12'), lines = inc ? [] : [...new Set([...fundNames(v.date.slice(0, 7)), ...opts.map(c => store.fundOf(c)), store.paidFrom(v)].filter(Boolean))];
+  const froms = lines.map(x => [x, x === store.spendFrom ? `${x} (monthly budget)` : `${x} (${rs(bal[x]?.balance || 0)} left)`]), chosen = inc ? '' : store.paidFrom(v) || 'Yes', NONE = '<option value="Yes">No budget line, just record it</option>';
   open(`<h2>${r ? 'Edit' : 'Add'} ${inc ? 'income' : 'expense'}</h2>
 <label class="big">Amount (PKR)<input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${r ? r.amount : ''}" autofocus></label><p id="sumup" class="mute" aria-live="polite"></p>
-<fieldset><legend>${inc ? 'Where is it from?' : 'What is it for?'}</legend><div class="pills">${opts.map(o => `<label><input type="radio" name="${key}" value="${esc(o)}" ${o === v[key] ? 'checked' : ''}><span>${esc(o)}</span></label>`).join('')}</div>${inc ? '' : '<p class="mute" id="fundinfo"></p>'}</fieldset>
+<fieldset><legend>${inc ? 'Where is it from?' : 'What is it for?'}</legend><div class="pills">${opts.map(o => `<label><input type="radio" name="${key}" value="${esc(o)}" ${o === v[key] ? 'checked' : ''}><span>${esc(o)}</span></label>`).join('')}</div></fieldset>
+${inc ? '' : `<label>Take it from<select name="from">${v.special ? NONE : ''}${froms.map(([x, t]) => `<option value="${esc(x)}" ${x === chosen ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`}
 <fieldset><legend>Date</legend><div class="when"><button type="button" class="chip" data-do="when" data-v="0">Today</button><button type="button" class="chip" data-do="when" data-v="1">Yesterday</button>${dateField('date', v.date, 'Date')}</div></fieldset>
 <label>Note (optional)<input name="note" maxlength="300" autocomplete="off" value="${esc(v.note)}"></label>
-${inc ? '' : `<label class="check"><input type="checkbox" name="special" ${v.special ? 'checked' : ''}><span>Special event<small>Such as Eid or a wedding.</small></span></label><label id="frombox">Take it from<select name="from">${froms.map(([x, t]) => `<option value="${esc(x)}" ${x === (v.special || 'Yes') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`}
+${inc ? '' : `<label class="check"><input type="checkbox" name="special" ${v.special ? 'checked' : ''}><span>Special event<small id="specinfo"></small></span></label>`}
 ${acts('Save', r ? `<button type="button" class="btn danger" data-do="delete" data-kind="${kind}" data-id="${esc(r.id)}">Delete</button>` : '')}`, f => {
     const amount = parseAmount(f.get('amount')), date = f.get('date');
     if (!(amount > 0)) return 'Enter an amount, for example 1500.';
     if (!/^\d{4}-\d\d-\d\d$/.test(date)) return 'Choose a date.';
     const row = { id: r?.id || uid(), date, month: date.slice(0, 7), [key]: f.get(key), amount, note: f.get('note').trim() };
-    if (!inc) row.special = f.get('special') ? f.get('from') : '';
+    if (!inc) { const own = f.get('from'); row.special = f.get('special') ? own : ''; row.from = !row.special && own !== store.fundOf(row.category) ? own : ''; }
     LS.setItem('hisaab:last:' + key, row[key]);
     change([...store.planOps(row.month), ...(inc ? [...store.freeze(row.month), ...(r && r.month !== row.month ? store.freeze(r.month) : [])] : []), { op: 'put', table: kind, row }]);
     toast(row.month === month ? 'Saved' : `Saved in ${mName(row.month)}`);
@@ -278,16 +279,15 @@ ${acts('Save', r ? `<button type="button" class="btn danger" data-do="delete" da
   const form = $('#dlg form'), total = () => { const n = parseAmount(form.amount.value); $('#sumup').textContent = n >= 1000 ? rs(n) : ''; };
   form.amount.oninput = total; total(); pressWhen();
   if (inc) return;
-  const info = () => {
-    const fund = store.fundOf(form.category.value), own = fund !== store.spendFrom;
-    $('#fundinfo').textContent = own ? `Comes out of your ${fund} fund, which has ${rs(store.funds('9999-12')[fund]?.balance || 0)}.` : 'Comes out of this month’s budget.';
-    $('#fundinfo').hidden = form.special.checked; $('#frombox').hidden = !form.special.checked;
-  };
+  // The fund follows the category until one is chosen by hand. A special event may also come from no line at all.
+  let hand = !!(r && (r.special || r.from));
+  const usual = () => { const own = store.fundOf(form.category.value); return form.special.checked && own === store.spendFrom ? 'Yes' : own; };
+  const info = () => { $('#specinfo').textContent = !form.special.checked ? 'Such as Eid or a wedding.' : form.from.value === 'Yes' ? 'Only recorded. To use a fund, choose it in “Take it from”.' : `Taken from ${form.from.value}.`; };
   form.onchange = e => {
-    // A category that already has its own fund starts with that fund chosen.
-    if (e.target === form.special && form.special.checked && !v.special) { const own = store.fundOf(form.category.value); form.from.value = own === store.spendFrom ? 'Yes' : own; }
+    if (e.target === form.from) hand = true;
+    if (e.target === form.special) { if (form.special.checked) form.from.insertAdjacentHTML('afterbegin', NONE); else { if (form.from.value === 'Yes') hand = false; form.from.querySelector('[value=Yes]')?.remove(); } }
+    if (!hand && (e.target === form.special || e.target.name === 'category')) form.from.value = usual();
     info();
-    if (e.target === form.special && form.special.checked) $('#frombox').scrollIntoView({ block: 'nearest' });
   };
   info();
 }

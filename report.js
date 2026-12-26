@@ -394,7 +394,7 @@ function zip(files) {
 // The data tabs only get colours, widths and number formats, once per sheet. The report tabs are rewritten when they would change.
 const LOOK = {
   Income: { color: '#3d8fe0', widths: [110, 90, 170, 110, 300] },
-  Expenses: { color: '#e76624', widths: [110, 90, 170, 110, 300, 170] },
+  Expenses: { color: '#e76624', widths: [110, 90, 170, 110, 300, 170, 90, 170] },
   Budgets: { color: '#f2a600', widths: [90, 190, 80, 170, 90] },
   Settings: { color: '#9aa9a7', widths: [220, 420] },
   Transfers: { color: '#6a4ce2', widths: [110, 90, 170, 170, 110, 300] },
@@ -411,12 +411,12 @@ export async function design(store, g) {
     requests.push({ addSheet: { properties: { ...(!taken && { sheetId: REPORTS[t] }), title: t, index: i, tabColorStyle: { rgbColor: rgb(TEAL) }, gridProperties: { rowCount: 50, columnCount: 8, hideGridlines: true } } } });
     added.push(t);
   });
-  const look = id + ':2', styled = store.p.designed === look;
+  const look = id + ':3', styled = store.p.designed === look;
   if (!styled) for (const [t, { color, widths }] of Object.entries(LOOK)) {
     const s = has(t); if (!s) continue;
     const sheetId = s.properties.sheetId, n = widths.length;
     requests.push({ updateSheetProperties: { properties: { sheetId, tabColorStyle: { rgbColor: rgb(color) } }, fields: 'tabColorStyle' } });
-    requests.push({ repeatCell: { range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: n + (t === 'Settings' ? 0 : 1) }, cell: { userEnteredFormat: { backgroundColor: rgb(TEAL), horizontalAlignment: 'CENTER', verticalAlignment: 'MIDDLE', textFormat: { bold: true, fontFamily: 'Arial', foregroundColor: rgb('#ffffff') } } }, fields: 'userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,textFormat)' } });
+    requests.push({ repeatCell: { range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: n + (t === 'Settings' || t === 'Expenses' ? 0 : 1) }, cell: { userEnteredFormat: { backgroundColor: rgb(TEAL), horizontalAlignment: 'CENTER', verticalAlignment: 'MIDDLE', textFormat: { bold: true, fontFamily: 'Arial', foregroundColor: rgb('#ffffff') } } }, fields: 'userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,textFormat)' } });
     requests.push({ updateDimensionProperties: { range: { sheetId, dimension: 'ROWS', startIndex: 0, endIndex: 1 }, properties: { pixelSize: 32 }, fields: 'pixelSize' } });
     widths.forEach((w, c) => requests.push({ updateDimensionProperties: { range: { sheetId, dimension: 'COLUMNS', startIndex: c, endIndex: c + 1 }, properties: { pixelSize: w }, fields: 'pixelSize' } }));
     if (!s.bandedRanges?.length) requests.push({ addBanding: { bandedRange: { range: { sheetId, startRowIndex: 0, startColumnIndex: 0, endColumnIndex: n }, rowProperties: { headerColorStyle: { rgbColor: rgb(TEAL) }, firstBandColorStyle: { rgbColor: rgb('#ffffff') }, secondBandColorStyle: { rgbColor: rgb('#f1f6f5') } } } } });
