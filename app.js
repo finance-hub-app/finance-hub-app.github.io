@@ -217,7 +217,7 @@ function render(top) {
   const was = motion.before({ page, key: part, month: page === 'year' ? month.slice(0, 4) : month });
   const yr = page === 'year', step = yr ? 12 : 1, cur = yr ? month.slice(0, 4) === thisMonth().slice(0, 4) : month === thisMonth();
   const kind = page === 'income' ? 'Income' : 'Expenses';
-  $('#app').innerHTML = `<nav aria-label="Pages"><div class="name">Finance Hub</div>${Object.entries(PAGES).map(([k, v]) => `<button data-go="${k}" ${k === page ? 'aria-current="page"' : ''}>${icon(k)}${v}</button>`).join('')}<button class="quick" data-do="add" data-kind="Expenses">${icon('plus')}Add expense</button></nav>
+  $('#app').innerHTML = `<nav aria-label="Pages"><div class="name">Finance Hub</div>${Object.entries(PAGES).map(([k, v]) => `<button data-go="${k}" ${k === page ? 'aria-current="page"' : ''}><span>${icon(k)}${v}</span></button>`).join('')}<button class="quick" data-do="add" data-kind="Expenses">${icon('plus')}Add expense</button></nav>
 <main><header>${page === 'settings' ? `<div class="month plain"><button class="ib" data-do="back" aria-label="Back">${icon('left')}</button><h1>${part ? OPTIONS[part][0] + tip(OPTIONS[part][2]) : 'Settings'}</h1></div><button id="status" data-do="status"></button>` : `<div class="month"><button class="ib" data-do="shift" data-v="${-step}" aria-label="Previous ${yr ? 'year' : 'month'}">‹</button><h1>${yr ? month.slice(0, 4) : mName(month)}</h1><button class="ib" data-do="shift" data-v="${step}" aria-label="Next ${yr ? 'year' : 'month'}">›</button></div>${cur ? '' : `<button class="chip now" data-do="today">${yr ? 'This year' : 'This month'}</button>`}<button id="status" data-do="status"></button><button class="ib gear" data-do="export" aria-label="Download a report" title="Download a report">${icon('download')}</button><button class="ib gear" data-do="settings" aria-label="Settings" title="Settings">${icon('gear')}</button>`}</header>
 ${signedIn() || page === 'settings' ? '' : '<div class="note"><span>Sign in with Google to save to your own Google Sheet and see it on your phone and PC.</span><button class="btn" data-do="signin">Sign in with Google</button></div>'}${statusErr ? `<div class="note"><span>${esc(statusErr)}</span>${status === 'missing' ? '<button class="btn" data-do="recreate">Create a new sheet</button>' : ''}</div>` : ''}
 ${page === 'settings' ? settingsPage() : views[page](store.month(month))}</main>${page === 'home' ? `<button class="btn fab" data-do="add" data-kind="${kind}">${icon('plus')}Expense</button>` : ''}`;
@@ -231,11 +231,26 @@ function open(html, onSubmit, wide) {
   const d = $('#dlg'); d.className = wide ? 'wide' : '';
   d.innerHTML = `<form novalidate>${html}</form>`;
   d.querySelector('form').onsubmit = e => { e.preventDefault(); const err = onSubmit?.(new FormData(e.target, e.submitter)); if (err) d.querySelector('.err').textContent = err; else closeDlg(); };
+  opened = written();
   if (d.open) return motion.swap(d);
   d.showModal(); d.scrollTop = 0; motion.grow(d);
 }
+// Leaving a window: at once when nothing was written in it, otherwise it asks first.
+let opened = '', outside = false;
+const written = () => { const f = $('#dlg form'); return f ? JSON.stringify([...new FormData(f)]) : ''; };
+function leave() { if (opened !== null && written() !== opened) ask('Discard changes?', 'What you wrote here has not been saved.', 'Discard', closeDlg); else closeDlg(); }
+function ask(title, words, yes, go) {
+  let d = $('#ask');
+  if (!d) { d = document.createElement('dialog'); d.id = 'ask'; document.body.append(d); d.addEventListener('cancel', e => { e.preventDefault(); d.close(); }); d.addEventListener('click', e => { if (e.target === d && off(d, e)) d.close(); }); }
+  d.innerHTML = `<h2>${title}</h2><p>${words}</p><div><button type="button" class="btn alt" data-do="asked">Keep editing</button><button type="button" class="btn" data-do="asked" data-v="1">${yes}</button></div>`;
+  d.go = go; if (!d.open) d.showModal();
+}
+// A press beside the window leaves it, unless it began inside or only closed the calendar or an info box.
+const off = (d, e) => { const r = d.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+document.addEventListener('pointerdown', e => { const d = $('#dlg'); outside = e.target === d && off(d, e) && !document.querySelector('#dlg :popover-open'); }, true);
+$('#dlg').addEventListener('click', e => { if (outside && e.target === e.currentTarget && off(e.currentTarget, e)) leave(); });
 function closeDlg() { const d = $('#dlg'); if (!d.open) return; const { left, top, width, height } = d.getBoundingClientRect(); d.close(); motion.shrink(d, { left, top, width, height }); }
-$('#dlg').addEventListener('cancel', e => { if (e.target !== e.currentTarget) return; e.preventDefault(); closeDlg(); });
+$('#dlg').addEventListener('cancel', e => { if (e.target !== e.currentTarget) return; e.preventDefault(); leave(); });
 const acts = (label, left = '') => `<p class="err" role="alert"></p><div class="acts">${left ? `<span class="left">${left}</span>` : ''}<button type="button" class="btn alt" data-do="close">Cancel</button><button class="btn">${label}</button></div>`;
 function entryDialog(kind, r) {
   const inc = kind === 'Income', key = inc ? 'source' : 'category', list = store.list(inc ? 'sources' : 'categories');
@@ -432,7 +447,7 @@ function exportDialog() {
     toast(`${as === 'pdf' ? 'PDF' : 'Excel file'} downloaded`);
   });
   const form = $('#dlg form'), show = () => form.querySelectorAll('.pick').forEach(d => { d.hidden = d.dataset.for !== form.kind.value; });
-  form.addEventListener('change', show); show();
+  form.addEventListener('change', show); show(); opened = null; // nothing to lose here
 }
 /* ---------- income reminder: only in the phone app and the PC software ---------- */
 const PHONE = globalThis.Phone, DESKTOP = globalThis.Desktop;
@@ -589,7 +604,7 @@ const act = {
     store.apply(store.freeze(month)); store.set('income:' + month, a); change(store.planOps(month));
   }),
   'base-auto': () => { store.apply(store.freeze(month)); store.set('income:' + month, ''); change([]); },
-  export: exportDialog, settings: () => go('settings'), close: () => closeDlg(), signin: () => signIn('choose'), signout: signOut,
+  export: exportDialog, settings: () => go('settings'), close: () => leave(), asked: d => { const a = $('#ask'); a.close(); if (d.v) a.go(); }, signin: () => signIn('choose'), signout: signOut,
   status: () => !signedIn() ? signIn('choose') : !ready() ? signIn('hint') : runSync(),
   recreate: () => { store.load(); store.p.sheetId = ''; store.save(); queueAll(store); status = statusErr = ''; runSync(); },
   enlist: d => {

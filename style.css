@@ -226,9 +226,9 @@ main{position:relative;z-index:1}main.growing{background:var(--bg);min-height:10
 .rowghost{position:fixed!important;z-index:1;pointer-events:none;margin:0!important}
 .veil{position:absolute;inset:0;z-index:5;pointer-events:none;background:var(--card)}.veil.fill{background:var(--brand)}
 header{position:sticky;top:0;z-index:4;background:var(--bg);margin:-14px -14px 0;padding:14px 14px 12px}html{scroll-padding-top:74px}
-nav button{position:relative;border-top-color:transparent!important;isolation:isolate}
+nav button{position:relative;border-top-color:transparent!important}nav button>span{position:relative;z-index:1;display:flex;flex-direction:inherit;align-items:center;gap:inherit}
 nav [aria-current]::before{content:"";position:absolute;inset:-3px 0 auto;height:3px;background:var(--brand)}
-@media(min-width:860px){header{margin:-22px -28px 0;padding:22px 28px 12px}nav button[aria-current]{background:none}nav [aria-current]::before{inset:0;height:auto;border-radius:8px;background:var(--soft);z-index:-1}}
+@media(min-width:860px){header{margin:-22px -28px 0;padding:22px 28px 12px}nav button[aria-current]{background:none}nav [aria-current]::before{inset:0;height:auto;border-radius:8px;background:var(--soft)}}
 @media(prefers-reduced-motion:no-preference){
 header{transition:box-shadow .3s,background .3s}
 .bar i{transition:none}
@@ -247,4 +247,5 @@ dialog::backdrop{background:#0000;transition:background .35s,overlay .4s allow-d
 @starting-style{dialog[open]{opacity:0;transform:translateY(32px) scale(.98)}dialog[open]::backdrop{background:#0000}:is(.calpick,.help):popover-open{opacity:0;transform:translateY(10px) scale(.96)}#toast:popover-open{opacity:0;transform:translate(-50%,24px)}}
 }
 dialog:not([open]){pointer-events:none}
+#ask{width:min(340px,calc(100vw - 40px));text-align:center;padding:24px 20px 20px}#ask h2{margin-bottom:8px}#ask p{color:var(--mute)}#ask div{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}#ask .btn{min-height:46px}
 .scrolled header{box-shadow:0 2px 14px #0003;background:color-mix(in srgb,var(--bg) 88%,var(--brand))}
