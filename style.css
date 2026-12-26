@@ -219,3 +219,32 @@ dialog .sums{flex-wrap:wrap;gap:10px 30px}dialog .sums b{font-size:22px}
 @media(min-width:560px){.srow.cat{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) 40px 40px}.srow.cat select{grid-column:2;grid-row:1;margin:0}.srow.cat>span{grid-row:1}}
 .onepart .add{margin-top:12px}.link{color:var(--brand);text-decoration:underline}
 .link{padding:0;font:inherit}.srow>span:has(.dot)+.ib:last-child{grid-column:3}
+
+/* ---------- movement, in the manner of Expense Diary (the rest is in motion.js) ---------- */
+main{position:relative;z-index:1}main.growing{background:var(--bg);min-height:100dvh}
+.mainghost{position:fixed;margin:0!important;background:var(--bg);min-height:100dvh;pointer-events:none}.mainghost header{position:relative!important}
+.rowghost{position:fixed!important;z-index:1;pointer-events:none;margin:0!important}
+.veil{position:absolute;inset:0;z-index:5;pointer-events:none;background:var(--card)}.veil.fill{background:var(--brand)}
+header{position:sticky;top:0;z-index:4;background:var(--bg);margin:-14px -14px 0;padding:14px 14px 12px}html{scroll-padding-top:74px}
+nav button{position:relative;border-top-color:transparent!important;isolation:isolate}
+nav [aria-current]::before{content:"";position:absolute;inset:-3px 0 auto;height:3px;background:var(--brand)}
+@media(min-width:860px){header{margin:-22px -28px 0;padding:22px 28px 12px}nav button[aria-current]{background:none}nav [aria-current]::before{inset:0;height:auto;border-radius:8px;background:var(--soft);z-index:-1}}
+@media(prefers-reduced-motion:no-preference){
+header{transition:box-shadow .3s,background .3s}
+.bar i{transition:none}
+:is(.row,.chip,.btn,.fab,.ib,.tile,.aside,.option,.rep,.datebtn,.quick,.cols button,nav button){transition:transform .22s cubic-bezier(.22,1,.36,1),background .22s,border-color .22s,color .22s}
+:is(.chip,.btn,.fab,.ib,.aside,.rep,.quick,nav button):active{transform:scale(.94);transition-duration:.08s}
+:is(.tile,.option,.datebtn):active{transform:scale(.97);transition-duration:.08s}
+button.row:active{transform:scale(.985);transition-duration:.08s}
+.pills label>span{transition:background .24s,border-color .24s,color .2s,transform .2s}.pills label:active>span{transform:scale(.95)}
+.fold .chip svg{transition:transform .3s}
+dialog{opacity:0;transform:translateY(32px) scale(.98);transition:opacity .26s ease,transform .4s cubic-bezier(.22,1,.36,1),overlay .4s allow-discrete,display .4s allow-discrete}
+dialog[open]{opacity:1;transform:none}
+dialog::backdrop{background:#0000;transition:background .35s,overlay .4s allow-discrete,display .4s allow-discrete}dialog[open]::backdrop{background:#0008}
+:is(.calpick,.help){opacity:0;transform:translateY(10px) scale(.96);transition:opacity .18s ease,transform .28s cubic-bezier(.22,1,.36,1),overlay .28s allow-discrete,display .28s allow-discrete}
+:is(.calpick,.help):popover-open{opacity:1;transform:none}
+#toast{opacity:0;transform:translate(-50%,24px);transition:opacity .25s,transform .38s cubic-bezier(.22,1,.36,1),overlay .38s allow-discrete,display .38s allow-discrete}#toast:popover-open{opacity:1;transform:translateX(-50%)}
+@starting-style{dialog[open]{opacity:0;transform:translateY(32px) scale(.98)}dialog[open]::backdrop{background:#0000}:is(.calpick,.help):popover-open{opacity:0;transform:translateY(10px) scale(.96)}#toast:popover-open{opacity:0;transform:translate(-50%,24px)}}
+}
+dialog:not([open]){pointer-events:none}
+.scrolled header{box-shadow:0 2px 14px #0003;background:color-mix(in srgb,var(--bg) 88%,var(--brand))}

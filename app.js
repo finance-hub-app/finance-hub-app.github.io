@@ -1,6 +1,7 @@
 import { CONFIG } from './config.js';
 import { Store, Google, sync, queueAll, readBackup, restore, parseAmount, isoDate, shiftMonth, planId, by, uid, dueReminder } from './store.js';
 import { HELP } from './help.js';
+import * as motion from './motion.js';
 import { design, pdf, xlsx, period, monthName, PARTS } from './report.js';
 
 const $ = s => document.querySelector(s), LS = localStorage;
@@ -53,7 +54,7 @@ function signOut() {
   if (store.pending && !confirm(`${store.pending} changes are not in Google Sheets yet. They stay on this device until you sign in to this account again. Sign out?`)) return;
   LS.removeItem('hisaab:token'); LS.removeItem('hisaab:active');
   store = new Store(); status = statusErr = '';
-  $('#dlg').close(); render();
+  closeDlg(); render();
 }
 
 /* ---------- sync ---------- */
@@ -212,23 +213,29 @@ ${fold('expenses', 'Expenses by month', 'expensetable', ys, table([...cat, 'Tota
   },
 };
 
-function render() {
+function render(top) {
+  const was = motion.before({ page, key: part, month: page === 'year' ? month.slice(0, 4) : month });
   const yr = page === 'year', step = yr ? 12 : 1, cur = yr ? month.slice(0, 4) === thisMonth().slice(0, 4) : month === thisMonth();
   const kind = page === 'income' ? 'Income' : 'Expenses';
   $('#app').innerHTML = `<nav aria-label="Pages"><div class="name">Finance Hub</div>${Object.entries(PAGES).map(([k, v]) => `<button data-go="${k}" ${k === page ? 'aria-current="page"' : ''}>${icon(k)}${v}</button>`).join('')}<button class="quick" data-do="add" data-kind="Expenses">${icon('plus')}Add expense</button></nav>
 <main><header>${page === 'settings' ? `<div class="month plain"><button class="ib" data-do="back" aria-label="Back">${icon('left')}</button><h1>${part ? OPTIONS[part][0] + tip(OPTIONS[part][2]) : 'Settings'}</h1></div><button id="status" data-do="status"></button>` : `<div class="month"><button class="ib" data-do="shift" data-v="${-step}" aria-label="Previous ${yr ? 'year' : 'month'}">‹</button><h1>${yr ? month.slice(0, 4) : mName(month)}</h1><button class="ib" data-do="shift" data-v="${step}" aria-label="Next ${yr ? 'year' : 'month'}">›</button></div>${cur ? '' : `<button class="chip now" data-do="today">${yr ? 'This year' : 'This month'}</button>`}<button id="status" data-do="status"></button><button class="ib gear" data-do="export" aria-label="Download a report" title="Download a report">${icon('download')}</button><button class="ib gear" data-do="settings" aria-label="Settings" title="Settings">${icon('gear')}</button>`}</header>
 ${signedIn() || page === 'settings' ? '' : '<div class="note"><span>Sign in with Google to save to your own Google Sheet and see it on your phone and PC.</span><button class="btn" data-do="signin">Sign in with Google</button></div>'}${statusErr ? `<div class="note"><span>${esc(statusErr)}</span>${status === 'missing' ? '<button class="btn" data-do="recreate">Create a new sheet</button>' : ''}</div>` : ''}
 ${page === 'settings' ? settingsPage() : views[page](store.month(month))}</main>${page === 'home' ? `<button class="btn fab" data-do="add" data-kind="${kind}">${icon('plus')}Expense</button>` : ''}`;
+  if (top) scrollTo(0, 0);
   paintStatus();
+  motion.after(was);
 }
 
 /* ---------- dialogs ---------- */
 function open(html, onSubmit, wide) {
   const d = $('#dlg'); d.className = wide ? 'wide' : '';
   d.innerHTML = `<form novalidate>${html}</form>`;
-  d.querySelector('form').onsubmit = e => { e.preventDefault(); const err = onSubmit?.(new FormData(e.target, e.submitter)); if (err) d.querySelector('.err').textContent = err; else d.close(); };
-  if (!d.open) { d.showModal(); d.scrollTop = 0; }
+  d.querySelector('form').onsubmit = e => { e.preventDefault(); const err = onSubmit?.(new FormData(e.target, e.submitter)); if (err) d.querySelector('.err').textContent = err; else closeDlg(); };
+  if (d.open) return motion.swap(d);
+  d.showModal(); d.scrollTop = 0; motion.grow(d);
 }
+function closeDlg() { const d = $('#dlg'); if (!d.open) return; const { left, top, width, height } = d.getBoundingClientRect(); d.close(); motion.shrink(d, { left, top, width, height }); }
+$('#dlg').addEventListener('cancel', e => { if (e.target !== e.currentTarget) return; e.preventDefault(); closeDlg(); });
 const acts = (label, left = '') => `<p class="err" role="alert"></p><div class="acts">${left ? `<span class="left">${left}</span>` : ''}<button type="button" class="btn alt" data-do="close">Cancel</button><button class="btn">${label}</button></div>`;
 function entryDialog(kind, r) {
   const inc = kind === 'Income', key = inc ? 'source' : 'category', list = store.list(inc ? 'sources' : 'categories');
@@ -484,9 +491,9 @@ function renameDialog(kind, from) {
     if (to === from) return;
     if (taken.some(x => x !== from && x.toLowerCase() === to.toLowerCase())) return 'That name is already used. Choose another one.';
     if (kind === 'funds' && /^(yes|y|true|x)$/i.test(to)) return 'Choose another name.';
-    change(store.rename(kind, from, to)); render();
     const k = 'hisaab:last:' + (kind === 'sources' ? 'source' : 'category'); if (kind !== 'funds' && LS.getItem(k) === from) LS.setItem(k, to);
     if (filter === from) filter = to;
+    change(store.rename(kind, from, to));
     toast(`Renamed to ${to}`);
   });
   $('#dlg [name=n]').select();
@@ -554,7 +561,7 @@ const act = {
   transfer: () => transferDialog(), transfers: () => transfersDialog(),
   delete: d => {
     const row = store.data[d.kind].find(x => x.id === d.id), s = store;
-    $('#dlg').close(); if (!row) return;
+    closeDlg(); if (!row) return;
     change([...(d.kind === 'Income' ? store.freeze(row.month) : []), { op: 'del', table: d.kind, row: { id: d.id } }]);
     toast('Deleted', () => { if (s === store) change([{ op: 'put', table: d.kind, row }]); });
   },
@@ -582,7 +589,7 @@ const act = {
     store.apply(store.freeze(month)); store.set('income:' + month, a); change(store.planOps(month));
   }),
   'base-auto': () => { store.apply(store.freeze(month)); store.set('income:' + month, ''); change([]); },
-  export: exportDialog, settings: () => go('settings'), close: () => $('#dlg').close(), signin: () => signIn('choose'), signout: signOut,
+  export: exportDialog, settings: () => go('settings'), close: () => closeDlg(), signin: () => signIn('choose'), signout: signOut,
   status: () => !signedIn() ? signIn('choose') : !ready() ? signIn('hint') : runSync(),
   recreate: () => { store.load(); store.p.sheetId = ''; store.save(); queueAll(store); status = statusErr = ''; runSync(); },
   enlist: d => {
@@ -593,13 +600,13 @@ const act = {
       if (d.k === 'categories') setFrom(v, $('#new-from').value);
       change([]); toast(`${v} added`);
     } else toast('That name is already there.');
-    render(); $('#new-' + d.k)?.focus();
+    $('#new-' + d.k)?.focus();
   },
   unlist: d => { const l = store.list(d.k).filter(x => x !== d.v); if (!l.length) return toast('Keep at least one.'); const was = store.setting(d.k) || store.list(d.k).join(' | '), s = store; store.set(d.k, l.join(' | ')); change([]); toast(`${d.v} removed. Its old entries stay.`, () => { if (s === store) { store.set(d.k, was); change([]); } }); },
   notify: () => { PHONE.askNotify(true); },
   backup: () => saveCopy('finance-hub'), pickfile: pickFile,
 };
-function go(p) { route(p); history.replaceState(null, '', '#' + p); render(); scrollTo(0, 0); }
+function go(p) { route(p); history.replaceState(null, '', '#' + p); render(true); }
 document.addEventListener('click', e => { const b = e.target.closest('[data-do],[data-go]'); if (!b) return; b.dataset.go ? go(b.dataset.go) : act[b.dataset.do](b.dataset, b); });
 document.addEventListener('change', e => {
   if (e.target.id === 'remark') { store.set('remark:' + month, e.target.value.trim()); later(); paintStatus(); toast('Remark saved'); }
