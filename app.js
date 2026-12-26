@@ -1,5 +1,5 @@
 import { CONFIG } from './config.js';
-import { Store, Google, sync, queueAll, readBackup, restore, parseAmount, isoDate, shiftMonth, planId, by, uid, dueReminder } from './store.js';
+import { Store, Google, sync, switchSheet, queueAll, readBackup, restore, parseAmount, isoDate, shiftMonth, planId, by, uid, dueReminder } from './store.js';
 import { HELP } from './help.js';
 import * as motion from './motion.js';
 import { design, pdf, xlsx, period, monthName, PARTS } from './report.js';
@@ -68,7 +68,8 @@ async function runSync() {
   busy = true; paintStatus();
   const s = store;
   try {
-    const g = new Google(token().t, CONFIG), { bad } = await sync(s, g);
+    const g = new Google(token().t, CONFIG), { bad, moved } = await sync(s, g);
+    if (moved) toast('Finance Hub now uses the sheet you chose on another device.');
     // The sheet's colours and report tabs. A failure here never stops or undoes the sync.
     try { await design(s, g); } catch (e) { console.warn('Sheet design was not updated:', e.message); }
     status = ''; statusErr = bad ? `${bad} row${bad > 1 ? 's' : ''} in your Google Sheet could not be read (check the date and amount). They were left untouched.` : '';
@@ -81,6 +82,22 @@ async function runSync() {
   busy = false;
   if (s === store) { store.load(); typing() ? paintStatus() : render(); }
   if (again) { again = false; later(); }
+}
+// The whole app changes over to a new sheet, or back to an earlier one.
+async function changeSheet(o) {
+  if (!ready() || !navigator.onLine) return toast('Connect to Google first: press the status at the top, then try again.');
+  while (busy) await new Promise(r => setTimeout(r, 200));
+  busy = true; paintStatus(); toast('Preparing the sheet…');
+  try { await switchSheet(store, new Google(token().t, CONFIG), { ...o, today: isoDate(new Date()) }); earlierOf = ''; filter = ''; month = thisMonth(); go('home'); toast(o.to ? 'You are back on the earlier sheet.' : 'A fresh start. Your old sheet is in your Google Drive.'); }
+  catch (e) { toast('Nothing was changed. ' + (e.status === 0 ? 'The connection was lost.' : e.message)); }
+  busy = false; runSync();
+}
+let earlierOf = '', oldSheets = null; // earlier sheets of the account they were looked up for
+async function findEarlier() {
+  if (!ready() || earlierOf === store.email) return;
+  const who = earlierOf = store.email; oldSheets = null;
+  try { const l = await new Google(token().t, CONFIG).earlier(); if (who === earlierOf) oldSheets = l; } catch { earlierOf = ''; return; }
+  if (part === 'backup' && !typing()) render();
 }
 function statusText() {
   if (!signedIn()) return 'Only on this device';
@@ -224,6 +241,7 @@ ${page === 'settings' ? settingsPage() : views[page](store.month(month))}</main>
   if (top) scrollTo(0, 0);
   paintStatus();
   motion.after(was);
+  if (part === 'backup') findEarlier();
 }
 
 /* ---------- dialogs ---------- */
@@ -239,10 +257,10 @@ function open(html, onSubmit, wide) {
 let opened = '', outside = false;
 const written = () => { const f = $('#dlg form'); return f ? JSON.stringify([...new FormData(f)]) : ''; };
 function leave() { if (opened !== null && written() !== opened) ask('Discard changes?', 'What you wrote here has not been saved.', 'Discard', closeDlg); else closeDlg(); }
-function ask(title, words, yes, go) {
+function ask(title, words, yes, go, no = 'Keep editing') {
   let d = $('#ask');
   if (!d) { d = document.createElement('dialog'); d.id = 'ask'; document.body.append(d); d.addEventListener('cancel', e => { e.preventDefault(); d.close(); }); d.addEventListener('click', e => { if (e.target === d && off(d, e)) d.close(); }); }
-  d.innerHTML = `<h2>${title}</h2><p>${words}</p><div><button type="button" class="btn alt" data-do="asked">Keep editing</button><button type="button" class="btn" data-do="asked" data-v="1">${yes}</button></div>`;
+  d.className = words.startsWith('<') ? 'long' : ''; d.innerHTML = `<h2>${title}</h2>${words.startsWith('<') ? words : `<p>${words}</p>`}<div><button type="button" class="btn alt" data-do="asked">${no}</button><button type="button" class="btn" data-do="asked" data-v="1">${yes}</button></div>`;
   d.go = go; if (!d.open) d.showModal();
 }
 // A press beside the window leaves it, unless it began inside or only closed the calendar or an info box.
@@ -492,7 +510,10 @@ function settingsPage() {
 <h2 class="sub">Monthly budget line${tip('main')}</h2><p class="mute">Everyday expenses are counted against this line each month.</p><select id="spendFrom" aria-label="Monthly budget line">${names.map(n => `<option ${n === store.spendFrom ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`; },
     remind: reminderSetting,
     theme: () => `<p class="mute">“Same as device” follows your phone or computer.</p><div class="chips">${[['', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => `<button type="button" class="chip" aria-pressed="${(LS.getItem('hisaab:theme') || '') === v}" data-do="theme" data-v="${v}">${t}</button>`).join('')}</div>`,
-    backup: () => '<p class="mute">A file with everything you have recorded.</p><div class="chips"><button type="button" class="chip" data-do="backup">Download a copy</button><button type="button" class="chip" data-do="pickfile">Restore from a file</button></div>',
+    backup: () => '<p class="mute">A file with everything you have recorded.</p><div class="chips"><button type="button" class="chip" data-do="backup">Download a copy</button><button type="button" class="chip" data-do="pickfile">Restore from a file</button></div>' + (!signedIn() ? '' : `<h2 class="sub">Start with a new sheet${tip('fresh')}</h2><p class="mute">For a new beginning: Finance Hub becomes empty and writes to a new Google Sheet. The present sheet stays in your Google Drive.</p>
+<label class="check"><input type="checkbox" id="keepnames" checked><span>Keep my names and budget split<small>Income sources, categories, budget lines and percentages. All amounts and balances start from zero.</small></span></label>
+<button type="button" class="btn alt" data-do="fresh">Start with a new sheet</button>
+${oldSheets?.length && earlierOf === store.email ? `<h2 class="sub">Earlier sheets</h2>${oldSheets.map(f => `<div class="srow old"><span>${esc(f.name)}</span><a class="chip" style="color:inherit" target="_blank" rel="noopener" href="https://docs.google.com/spreadsheets/d/${esc(f.id)}/edit">Open</a><button type="button" class="chip" data-do="usesheet" data-id="${esc(f.id)}">Use again</button></div>`).join('')}` : ''}`),
   };
   return `<section class="onepart">${part === 'remind' && !canRemind ? '<p class="mute">Reminders are in the phone app and the PC software.</p>' : body[part]()}</section>`;
 }
@@ -618,6 +639,16 @@ const act = {
     $('#new-' + d.k)?.focus();
   },
   unlist: d => { const l = store.list(d.k).filter(x => x !== d.v); if (!l.length) return toast('Keep at least one.'); const was = store.setting(d.k) || store.list(d.k).join(' | '), s = store; store.set(d.k, l.join(' | ')); change([]); toast(`${d.v} removed. Its old entries stay.`, () => { if (s === store) { store.set(d.k, was); change([]); } }); },
+  fresh: () => {
+    const keep = $('#keepnames').checked, n = ['Income', 'Expenses', 'Transfers'].reduce((t, k) => t + store.data[k].length, 0);
+    ask('Are you sure?', `<p>Finance Hub will start with a new, empty sheet. This is what happens:</p><ul>
+<li><b>The app becomes empty.</b> Your ${n} ${n === 1 ? 'entry' : 'entries'}, budgets and remarks no longer show here.</li>
+<li><b>All fund balances start from zero.</b></li>
+<li>${keep ? 'Your income sources, categories and budget split <b>stay</b>.' : 'Your income sources, categories and budget split <b>go back to the standard ones</b>.'}</li>
+<li><b>Nothing is deleted.</b> The old sheet stays in your Google Drive, and you can come back to it from this page.</li>
+<li><b>Your other devices change too.</b> Update Finance Hub on your phone and PC first: an old version keeps writing to the old sheet.</li></ul>`, 'Yes, start new', () => changeSheet({ keep }), 'Cancel');
+  },
+  usesheet: d => ask('Use this sheet again?', 'The app will show what is in it, on all your devices. The present sheet stays in your Google Drive.', 'Use it', () => changeSheet({ to: d.id }), 'Cancel'),
   notify: () => { PHONE.askNotify(true); },
   backup: () => saveCopy('finance-hub'), pickfile: pickFile,
 };

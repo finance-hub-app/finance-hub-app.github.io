@@ -249,3 +249,5 @@ dialog::backdrop{background:#0000;transition:background .35s,overlay .4s allow-d
 dialog:not([open]){pointer-events:none}
 #ask{width:min(340px,calc(100vw - 40px));text-align:center;padding:24px 20px 20px}#ask h2{margin-bottom:8px}#ask p{color:var(--mute)}#ask div{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}#ask .btn{min-height:46px}
 .scrolled header{box-shadow:0 2px 14px #0003;background:color-mix(in srgb,var(--bg) 88%,var(--brand))}
+.onepart .check{margin:14px 0}.srow.old{grid-template-columns:minmax(0,1fr) auto auto;gap:6px}
+#ask.long{width:min(440px,calc(100vw - 28px));text-align:left}#ask.long h2{text-align:center}#ask ul{margin:10px 0 0;padding-left:20px;display:grid;gap:8px;font-size:15px;color:var(--mute)}#ask li b{color:var(--ink);font-weight:600}

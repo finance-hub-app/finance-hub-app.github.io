@@ -193,6 +193,7 @@ function applyOp(data, { op, table, row, was }) {
 }
 
 /* ---------- Google ---------- */
+const FILE = 'Finance Hub – Income, Budget & Expenses';
 export class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 export class Google {
   constructor(token, cfg = {}) {
@@ -212,7 +213,14 @@ export class Google {
     const q = encodeURIComponent("appProperties has { key='hisaab' and value='1' } and trashed=false");
     const { files } = await this.call(`${this.drive}/files?q=${q}&orderBy=createdTime&fields=files(id)`);
     if (files.length) return files[0].id;
-    return (await this.call(this.drive + '/files?fields=id', 'POST', { name: 'Finance Hub – Income, Budget & Expenses', mimeType: 'application/vnd.google-apps.spreadsheet', appProperties: { hisaab: '1' } })).id;
+    return this.create('1');
+  }
+  // The app's mark on a sheet: 1 = in use, 0 = an earlier one, new = being prepared.
+  async create(mark) { return (await this.call(this.drive + '/files?fields=id', 'POST', { name: FILE, mimeType: 'application/vnd.google-apps.spreadsheet', appProperties: { hisaab: mark } })).id; }
+  mark(id, mark, name) { return this.call(`${this.drive}/files/${id}?fields=id`, 'PATCH', { name, appProperties: { hisaab: mark } }); }
+  async earlier() {
+    const q = encodeURIComponent("appProperties has { key='hisaab' and value='0' } and trashed=false");
+    return (await this.call(`${this.drive}/files?q=${q}&orderBy=createdTime desc&fields=files(id,name)`)).files;
   }
   // Adds whatever tabs are missing in one atomic request; returns title -> sheetId.
   async ensureTabs(id) {
@@ -312,7 +320,7 @@ export function restore(store, data, replace) {
   return ops.length;
 }
 
-export async function sync(store, g) {
+export async function sync(store, g, { stay, hops = 0 } = {}) {
   store.load();
   const id = store.p.sheetId || await g.findOrCreate();
   const tabs = await g.ensureTabs(id);
@@ -337,6 +345,9 @@ export async function sync(store, g) {
       if (JSON.stringify(cellsOf(t, r)) !== JSON.stringify(keys.map((_, k) => cells[k] ?? ''))) updates.push([t, i + 2, r]);
     });
   }
+  // This sheet was left for another one. What was written here before that belongs to this sheet; newer entries wait for the new one.
+  const [next, since] = (data.Settings.find(r => r.id === 'movedTo')?.value || '').split('|');
+  if (next && next !== id && !stay) for (const [k, o] of Object.entries(sent)) if (o.op === 'put' && ['Income', 'Expenses', 'Transfers'].includes(o.table) && parseInt(o.row.id.slice(0, 8), 36) > +since) delete sent[k];
   const planned = new Set(data.Budgets.map(r => r.month)), known = new Set(data.Settings.map(r => r.id));
   for (const o of Object.values(sent)) {
     if (o.soft && (o.table === 'Settings' ? known.has(o.row.id) : planned.has(o.row.month))) continue;
@@ -361,10 +372,39 @@ export async function sync(store, g) {
   // Anything entered while the request was running stays queued on top of the fresh data.
   store.load();
   for (const [k, o] of Object.entries(sent)) if (store.p.queue[k]?.tag === o.tag) delete store.p.queue[k];
+  if (next && next !== id && !stay && hops < 5) { store.save(); adopt(store, { ...blank(store.email), sheetId: next }); return { ...await sync(store, g, { hops: hops + 1 }), moved: true }; }
   for (const o of Object.values(store.p.queue)) applyOp(data, o);
   Object.assign(store.p, { data, sheetId: id, lastSync: Date.now() });
   store.save();
   return { bad };
+}
+
+// Changes to another sheet's data on this device; anything still waiting to be sent goes along.
+function adopt(store, p) {
+  store.load(); const queue = store.p.queue;
+  store.p = { ...p, queue }; for (const o of Object.values(queue)) applyOp(store.p.data, o);
+  store.save();
+}
+// Leaves the present sheet for a new, empty one, or for an earlier one (`to`). The sheet that is left stays in Drive as it is, with a
+// pointer in its Settings tab by which the user's other devices follow. Until that pointer is written nothing has changed.
+export async function switchSheet(store, g, { keep, to, today }) {
+  await sync(store, g);
+  if (store.pending) throw new ApiError(-1, 'Some entries are still being saved. Try again in a moment.');
+  const old = store.p.sheetId, next = new Store(store.email + '#next'); next.clear();
+  try {
+    next.p.sheetId = to || await g.create('new'); next.save();
+    if (!to && keep) {
+      const same = r => ['sources', 'categories', 'spendFrom'].includes(r.id) || r.id.startsWith('from:');
+      next.apply([...store.data.Settings.filter(same), { id: 'plan', value: JSON.stringify(store.plan(today.slice(0, 7)).rows.map(r => [r.category, r.percent, r.account])) }].map(row => ({ op: 'put', table: 'Settings', row })));
+    }
+    await sync(next, g, { stay: true });
+    if (next.setting('movedTo')) { next.del('Settings', 'movedTo'); await sync(next, g, { stay: true }); }
+    const point = new Store(store.email + '#old'); point.clear(); point.p.sheetId = old; point.save();
+    try { point.put('Settings', { id: 'movedTo', value: next.p.sheetId + '|' + Date.now() }); await sync(point, g, { stay: true }); } finally { point.clear(); }
+    adopt(store, next.p);
+  } finally { next.clear(); }
+  // Only the marks and names in Drive are left; devices find their way without them.
+  try { await g.mark(store.p.sheetId, '1', FILE); await g.mark(old, '0', `Finance Hub (until ${today})`); } catch (e) { console.warn('The old sheet keeps its name:', e.message); }
 }
 
 // Queue everything this device holds (first login, or after the sheet was deleted).
