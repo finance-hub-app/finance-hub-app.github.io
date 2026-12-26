@@ -56,7 +56,13 @@ export class Store {
   // Every change re-reads storage first, so two open tabs cannot lose each other's entries.
   apply(ops) {
     this.load();
-    for (const o of ops) { const op = { ...o, tag: uid() }; applyOp(this.p.data, op); this.p.queue[o.table + '|' + o.row.id] = op; }
+    const q = this.p.queue;
+    for (const o of ops) {
+      const op = { ...o, tag: uid() }, key = o.table + '|' + o.row.id;
+      // `was` is the row's earlier ID, so a renamed row changes in place in the sheet. It is kept until the sheet has the new one.
+      if (op.was) { const old = o.table + '|' + op.was; op.was = q[old]?.was ?? op.was; delete q[old]; } else if (q[key]?.was) op.was = q[key].was;
+      applyOp(this.p.data, o); q[key] = op;
+    }
     this.save();
   }
   put(table, row) { this.apply([{ op: 'put', table, row }]); }
@@ -98,10 +104,10 @@ export class Store {
     let balance = 0;
     return [...months].sort().map(month => {
       const l = (main ? this.plan(month).rows : this.data.Budgets.filter(r => r.month === month)).find(r => r.category === name);
-      const due = l ? this.base(month) * l.percent / 100 : 0, counts = main || l?.moved;
-      const added = counts ? due : 0, spent = out[month] || 0, moved = { in: tin[month] || 0, out: tout[month] || 0 };
+      const due = l ? this.base(month) * l.percent / 100 : 0;
+      const added = main ? due : l ? asideOf(l, due) : 0, more = main ? 0 : due - added, spent = out[month] || 0, moved = { in: tin[month] || 0, out: tout[month] || 0 };
       balance += added - spent + moved.in - moved.out;
-      return { month, added, spent, balance, waiting: counts ? 0 : due, in: moved.in, out: moved.out };
+      return { month, added, spent, balance, waiting: more < 1 ? 0 : more, in: moved.in, out: moved.out };
     }).filter(r => r.added || r.spent || r.waiting || r.in || r.out);
   }
   // Totals of every line for the months in [from, to].
@@ -121,6 +127,33 @@ export class Store {
     const src = last ? all.filter(r => r.month === last) : this.startPlan.map(([category, percent, account = '']) => ({ category, percent, account }));
     return { saved: false, from: last, rows: src.map(r => ({ month, category: r.category, percent: r.percent, account: r.account, moved: '', id: planId(month, r.category) })) };
   }
+  // What the month's budget lines had set aside, written down as amounts. Run before the month's income changes,
+  // so an older "Yes" keeps meaning the money that was moved then.
+  freeze(month) {
+    const base = this.base(month);
+    return !base ? [] : this.data.Budgets.filter(r => r.month === month && r.moved && Number.isNaN(parseAmount(r.moved))).map(r => ({ op: 'put', table: 'Budgets', row: { ...r, moved: String(cents(base * r.percent / 100)) } }));
+  }
+  // The everyday line's balance from the months before this one.
+  before(m) { return this.ledger(this.spendFrom).filter(r => r.month < m).pop()?.balance || 0; }
+  // Changes a name everywhere it is used. kind: 'sources', 'categories' or 'funds'.
+  rename(kind, from, to) {
+    const ops = [], put = (table, row, was) => ops.push({ op: 'put', table, row, ...(was && was !== row.id && { was }) });
+    const rows = (t, k) => { for (const r of this.data[t]) if (r[k] === from) put(t, { ...r, [k]: to }); }, set = (id, value, was) => put('Settings', { id, value }, was);
+    if (kind === 'funds') {
+      for (const r of this.data.Budgets) if (r.category === from) put('Budgets', { ...r, category: to, id: planId(r.month, to) }, r.id);
+      rows('Expenses', 'special');
+      for (const r of this.data.Transfers) if (r.from === from || r.to === from) put('Transfers', { ...r, from: r.from === from ? to : r.from, to: r.to === from ? to : r.to });
+      if (this.spendFrom === from) set('spendFrom', to);
+      for (const r of this.data.Settings) if (r.id.startsWith('from:') && r.value === from) set(r.id, to);
+      if (this.startPlan.some(r => r[0] === from)) set('plan', JSON.stringify(this.startPlan.map(r => r[0] === from ? [to, ...r.slice(1)] : r)));
+    } else {
+      rows(kind === 'sources' ? 'Income' : 'Expenses', kind === 'sources' ? 'source' : 'category');
+      set(kind, this.list(kind).map(x => x === from ? to : x).join(' | '));
+      const own = kind === 'categories' && this.setting('from:' + from);
+      if (own) set('from:' + to, own, 'from:' + from);
+    }
+    return ops;
+  }
   // Freezes a month's plan. "soft" rows never overwrite a plan another device already saved.
   planOps(month) { const p = this.plan(month); return p.saved ? [] : p.rows.map(row => ({ op: 'put', table: 'Budgets', row, soft: true })); }
 
@@ -129,7 +162,7 @@ export class Store {
     const sum = a => a.reduce((t, r) => t + r.amount, 0);
     const earned = sum(inc), manual = !Number.isNaN(parseAmount(this.setting('income:' + m)));
     const base = this.base(m), plan = this.plan(m);
-    const rows = plan.rows.map(r => ({ ...r, amount: base * r.percent / 100 }));
+    const rows = plan.rows.map(r => { const amount = base * r.percent / 100, aside = asideOf(r, amount); return { ...r, amount, aside, done: !!r.moved && amount - aside < 1 }; });
     const percent = Math.round(rows.reduce((t, r) => t + r.percent, 0) * 100) / 100;
     const limit = rows.find(r => r.category === this.spendFrom)?.amount ?? 0, tr = this.data.Transfers.filter(r => r.month === m);
     const moved = sum(tr.filter(r => r.to === this.spendFrom)) - sum(tr.filter(r => r.from === this.spendFrom)), budget = limit + moved;
@@ -146,11 +179,15 @@ export function dueReminder(now, at) {
   const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`, day = REMIND_DAYS.filter(d => d < now.getDate() || (d === now.getDate() && time >= at)).pop();
   return day ? isoDate(new Date(now.getFullYear(), now.getMonth(), day)) : '';
 }
+const cents = n => Math.round(n * 100) / 100;
+// Money set aside for a budget line: the amount in "Moved". A plain "Yes" means all of it.
+const asideOf = (r, due) => { if (!r.moved) return 0; const n = parseAmount(r.moved); return Number.isNaN(n) ? due : n; };
 export const planId = (m, c) => m + '|' + c;
 export const by = (rows, key) => rows.reduce((o, r) => { o[r[key]] = (o[r[key]] || 0) + r.amount; return o; }, {});
 
-function applyOp(data, { op, table, row }) {
-  const i = data[table].findIndex(r => r.id === row.id);
+function applyOp(data, { op, table, row, was }) {
+  let i = data[table].findIndex(r => r.id === row.id);
+  if (i < 0 && was) i = data[table].findIndex(r => r.id === was);
   if (op === 'del') { if (i >= 0) data[table].splice(i, 1); } else if (i >= 0) data[table][i] = row; else data[table].push(row);
 }
 
@@ -296,7 +333,7 @@ export async function sync(store, g) {
   const planned = new Set(data.Budgets.map(r => r.month)), known = new Set(data.Settings.map(r => r.id));
   for (const o of Object.values(sent)) {
     if (o.soft && (o.table === 'Settings' ? known.has(o.row.id) : planned.has(o.row.month))) continue;
-    const n = at[o.table][o.row.id];
+    const n = at[o.table][o.row.id] ?? (o.was && at[o.table][o.was]);
     if (o.op === 'del') { if (n) deletes.push([o.table, n]); } else if (n) updates.push([o.table, n, o.row]); else (appends[o.table] ||= []).push(o.row);
     applyOp(data, o);
   }

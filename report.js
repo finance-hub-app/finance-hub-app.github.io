@@ -40,8 +40,8 @@ export function model(store, p) {
   const rows = months.map(m => {
     const M = store.month(m), full = p.from <= m + '-01' && p.to >= lastDay(m);
     const inc = M.inc.filter(inRange), exp = M.exp.filter(inRange).map(r => ({ ...r, from: store.paidFrom(r) }));
-    const normal = exp.filter(r => r.from === main), spent = sum(normal), budget = full && M.base ? M.budget : 0;
-    return { m, name: MONTHS[+m.slice(5) - 1], full, M, inc, exp, earned: sum(inc), budget, spent, left: full && M.base ? budget - spent : 0, hasBudget: full && !!M.base,
+    const normal = exp.filter(r => r.from === main), spent = sum(normal), counts = full && !!(M.base || M.moved), budget = counts ? M.budget : 0;
+    return { m, name: MONTHS[+m.slice(5) - 1], full, M, inc, exp, earned: sum(inc), budget, spent, left: counts ? budget - spent : 0, hasBudget: counts,
       special: sum(exp.filter(r => !r.from)), fromFunds: sum(exp.filter(r => r.from && r.from !== main)), all: sum(exp) };
   });
   const transfers = store.data.Transfers.filter(inRange).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
@@ -117,7 +117,7 @@ export function tabs(store, changed) {
     M.line(...['Income', 'Monthly budget', 'Spent from it', 'Left to spend', 'Special events', 'Paid from funds'].map(x => cell(x, 'label')));
     M.line(cell(R.earned, 'big'), cell(R.budget, 'big'), cell(R.spent, 'big'), cell(R.left, 'big'), cell(R.special, 'big'), cell(R.fromFunds, 'big'));
     M.gap();
-    if (R.plan.length) M.table(['Budget line', 'Share', 'Amount', 'Kept in', 'Set aside'], R.plan.map(r => [cell(r.category), cell(r.percent, 'rate'), N(r.amount), cell(r.account), cell(r.moved ? 'Yes' : '–')]),
+    if (R.plan.length) M.table(['Budget line', 'Share', 'Amount', 'Kept in', 'Set aside'], R.plan.map(r => [cell(r.category), cell(r.percent, 'rate'), N(r.amount), cell(r.account), N(r.aside)]),
       [TL('Total'), cell(R.plan.reduce((t, r) => t + r.percent, 0), 'rate'), TN(R.plan.reduce((t, r) => t + r.amount, 0)), TL(''), TL('')]);
     if (R.sources.length) M.table(['Income source', 'Amount', 'Payments'], R.sources.map(s => [cell(s.name), N(s.amount), N(s.n)]), [TL('Total'), TN(R.earned), TN(R.inc.length)]);
     if (R.cats.length) M.table(['Expense category', 'Amount', 'Expenses', 'Paid from'], R.cats.map(c => [cell(c.name), N(c.amount), N(c.n), cell(c.from)]), [TL('Total'), TN(R.all), TN(R.exp.length), TL('')]);
@@ -235,7 +235,7 @@ export function pdf(store, p, made = new Date()) {
   }
   if (R.single && R.plan.length && (all || part === 'funds')) {
     title('Budget plan', `${money(R.base)} divided into these lines.`);
-    table([{ h: 'Budget line', w: CW - 300, get: r => r.category, dot: r => r.color }, { h: 'Share', w: 60, right: true, get: r => `${r.percent}%` }, Num('Amount', 90, 'amount'), { h: 'Kept in', w: 90, get: r => r.account || '-' }, { h: 'Set aside', w: 60, get: r => r.moved ? 'Yes' : '-' }],
+    table([{ h: 'Budget line', w: CW - 300, get: r => r.category, dot: r => r.color }, { h: 'Share', w: 60, right: true, get: r => `${r.percent}%` }, Num('Amount', 90, 'amount'), { h: 'Kept in', w: 90, get: r => r.account || '-' }, { h: 'Set aside', w: 60, right: true, get: r => r.moved ? fmt(r.aside) : '-' }],
       R.plan, ['Total', `${Math.round(R.plan.reduce((t, r) => t + r.percent, 0) * 100) / 100}%`, fmt(R.plan.reduce((t, r) => t + r.amount, 0)), '', '']);
   }
   if (want('income')) {
@@ -334,7 +334,7 @@ export function xlsx(store, p, made = new Date()) {
   }
   if (R.single && R.plan.length && (all || part === 'funds')) {
     band(`Budget plan (${fmt(R.base)})`); head('Budget line', 'Share', 'Amount', 'Kept in', 'Set aside');
-    for (const r of R.plan) line(r.category, [r.percent, 'rate'], [r.amount, 'num'], r.account, r.moved ? 'Yes' : '');
+    for (const r of R.plan) line(r.category, [r.percent, 'rate'], [r.amount, 'num'], r.account, [r.aside, 'num']);
     total([R.plan.reduce((t, r) => t + r.percent, 0), 'rate'], R.plan.reduce((t, r) => t + r.amount, 0), '', ''); gap();
   }
   if (want('income')) {

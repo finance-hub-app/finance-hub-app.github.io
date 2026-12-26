@@ -210,3 +210,12 @@ dialog .sums{flex-wrap:wrap;gap:10px 30px}dialog .sums b{font-size:22px}
 @media(max-width:420px){.fromto{grid-template-columns:1fr}.fromto .swap{justify-self:center;transform:rotate(90deg)}}
 .hmonth{display:flex;justify-content:space-between;gap:10px}
 .part{margin-top:6px}
+.prev{font-size:14.5px;margin-top:8px;color:var(--mute)}.prev strong{color:var(--ink)}.prev.over,.prev.over strong{color:var(--over)}
+.plain h1{min-width:0;text-align:left}.plain .ib{display:grid;place-items:center}
+.account,.onepart,.options{max-width:760px}.account .chips{margin:10px 0}
+.options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.option{display:flex;align-items:center;gap:12px;min-height:62px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-size:16px;font-weight:600;text-align:left}.option:hover{background:var(--soft)}.option span{min-width:0;overflow-wrap:anywhere}.option svg{width:22px;height:22px;color:var(--brand)}.option:last-child:nth-child(odd){grid-column:1/-1}
+.onepart>p.mute:first-child{margin-bottom:10px}.onepart .sub{margin-top:22px}.onepart select{margin-top:6px}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) 40px 40px;align-items:center;gap:2px 4px;padding:9px 0;border-top:1px solid var(--line)}.srow>span{overflow-wrap:anywhere}.srow>span:has(.dot){display:flex;align-items:center;gap:8px}.srow small{display:block;color:var(--mute);font-size:13.5px}.srow .ib{display:grid;place-items:center}.srow .ib svg{width:18px;height:18px}.srow select{grid-column:1/-1}
+@media(min-width:560px){.srow.cat{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) 40px 40px}.srow.cat select{grid-column:2;grid-row:1;margin:0}.srow.cat>span{grid-row:1}}
+.onepart .add{margin-top:12px}.link{color:var(--brand);text-decoration:underline}
+.link{padding:0;font:inherit}.srow>span:has(.dot)+.ib:last-child{grid-column:3}
