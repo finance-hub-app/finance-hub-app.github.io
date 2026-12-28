@@ -260,3 +260,6 @@ header .plain h1{font-size:23px}
 .mslide{position:relative;overflow:clip;border-radius:10px;min-width:0;user-select:none;touch-action:pan-y}.mslide>:is(.mpane,.ghost){display:flow-root;will-change:transform}.mslide>.ghost{position:absolute;left:0;right:0}
 @media(min-width:640px){.mstrip{margin-inline:0;padding-inline:calc(50% - 52px)}}
 @media(max-width:859px){header .now{order:0}header:has(.now) #status span{display:none}header:has(.now) #status{padding:7px;border:0;background:none}}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:3px;padding:3px;margin:12px 0;border-radius:10px;background:var(--bg);border:1px solid var(--line)}.seg button{min-height:38px;border-radius:7px;font-size:14.5px;color:var(--mute)}.seg [aria-pressed=true]{background:var(--brand);color:var(--on);font-weight:600}
+.spansum{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding-bottom:6px;border-bottom:1px solid var(--line)}.spansum b{font-size:19px;font-weight:650}
+.rank small{display:block;font-size:13.5px;color:var(--mute)}

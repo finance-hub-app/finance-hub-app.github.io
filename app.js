@@ -17,7 +17,7 @@ const PAGES = { home: 'Home', income: 'Income', budget: 'Budget', expenses: 'Exp
 let store = new Store(LS.getItem('hisaab:active'));
 // Settings is a page with options; each option opens a page of its own, such as #settings/sources.
 const OPTIONS = { sources: ['Income sources', 'income', 'setsources'], categories: ['Expense categories', 'expenses', 'setcats'], funds: ['Budget lines and funds', 'budget', 'setfunds'], remind: ['Income reminder', 'bell', 'remind'], theme: ['Appearance', 'moon', 'theme'], backup: ['Backup', 'report', 'backup'] };
-let month = thisMonth(), page, part, last = 'home', filter = '';
+let month = thisMonth(), page, part, last = 'home', filter = '', span = 'month'; // span: how far "By source" on the Income page looks
 function route(h) { const [p, v] = h.split('/'); page = PAGES[p] || p === 'settings' ? p : 'home'; part = page === 'settings' && Object.hasOwn(OPTIONS, v || '') ? v : ''; if (page !== 'settings') last = page; }
 route(location.hash.slice(1));
 let status = '', statusErr = '', busy = false, again = false, timer, toastT;
@@ -185,10 +185,13 @@ const views = {
 <div>${M.exp.length ? `<section><h2>Spending by category${tip('bycat')}</h2>${ranked(by(M.exp, 'category'))}</section>` : ''}<section><h2>Remarks${tip('remarks')}</h2><textarea id="remark" aria-label="Remarks for this month" placeholder="Anything to remember about this month">${esc(M.remark)}</textarea></section></div></div>`;
   },
   income(M) {
-    const s = by(M.inc, 'source');
+    const year = M.m.slice(0, 4), rows = span === 'month' ? M.inc : store.data.Income.filter(r => span === 'all' || r.month.startsWith(year)), s = by(rows, 'source'), sum = rows.reduce((t, r) => t + r.amount, 0);
+    const what = { month: mName(M.m), year, all: rows.length ? 'Since ' + mName(rows.reduce((a, r) => r.month < a ? r.month : a, rows[0].month)) : 'All time' }[span];
+    const count = k => { const n = rows.filter(r => r.source === k).length; return `${n} payment${n === 1 ? '' : 's'}, ${Math.round(s[k] / sum * 100)}%`; };
     return `<section class="hero"><span class="mute">Income this month${tip('income')}</span><b class="in">${rs(M.earned)}</b><button class="btn" data-do="add" data-kind="Income">${icon('plus')}Add income</button></section>
 <div class="two"><section><h2>Payments received${tip('payments')}</h2>${byDay('Income', M.inc) || empty('No income added for this month.')}</section>
-<section><h2>By source${tip('sources')}</h2>${ranked(s, 'blue') || empty('Your sources appear here once you add a payment.')}</section></div>`;
+<section><h2>By source${tip('sources')}</h2><div class="seg" role="group" aria-label="Period">${[['month', 'Month'], ['year', 'Year'], ['all', 'All time']].map(([v, t]) => `<button type="button" data-do="span" data-v="${v}" aria-pressed="${span === v}">${t}</button>`).join('')}</div>
+${rows.length ? `<div class="spansum"><span class="mute">${what}</span><b class="in">${rs(sum)}</b></div>` : ''}${ranked(s, 'blue', count) || empty(span === 'month' ? 'No income in this month.' : span === 'year' ? `No income in ${year}.` : 'Your sources appear here once you add a payment.')}</section></div>`;
   },
   budget(M) {
     const rest = M.base * (100 - M.percent) / 100, moved = M.plan.rows.filter(r => r.done).length, n = M.plan.rows.length;
@@ -633,7 +636,7 @@ const act = {
   pickmonth: d => strip.toMonth(d.v),
   today: () => strip.toMonth(thisMonth()),
   open: d => { month = d.v; go('home'); },
-  filter: d => { filter = d.v; render(); },
+  filter: d => { filter = d.v; render(); }, span: d => { span = d.v; render(); },
   plan: planDialog,
   rmline: (d, b) => { b.closest('.prow').remove(); planTotal(); },
   base: () => open(`<h2>Budget amount for ${mName(month)}</h2><label class="big">Amount (PKR)<input name="a" inputmode="decimal" autocomplete="off" value="${store.month(month).base || ''}" autofocus></label>${acts('Save')}`, f => {
